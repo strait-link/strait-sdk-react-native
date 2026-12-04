@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.7 (4 Dec 2026)
+
+- `doctor()` fixes name the dashboard's current screens (Setup → Your keys, Settings → Keys) and, wherever they send
+  you to Apps & stores, also "step 2 of your developer page" for a developer without a dashboard account
+  (shared-spec ADR 0002 amendment, 4 Dec 2026). Same wording in every Strait SDK and the CLI; doctor vectors regenerated.
+- README: the iPhone AppDelegate lines a bare React Native app needs (`RCTLinkingManager`, Swift for React Native
+  0.77 and later, Objective-C `AppDelegate.mm` before), so links tapped while the app is open reach `onLink`.
+
 ## 0.11.6 (10 Nov 2026)
 
 - `setUserId` lower-cases an email the same way in every Strait SDK and the engine (contract B27 v16, shared-spec

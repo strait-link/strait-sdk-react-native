@@ -41,7 +41,7 @@ the other app SDKs via shared golden vectors (run in CI here).
 
 ## Set it up with one command
 
-The 5-minute path. In your app's folder (Expo or bare React Native; Node 18.17 or newer, nothing to install first), with the publishable key from **Dashboard → Get started**:
+The 5-minute path. In your app's folder (Expo or bare React Native; Node 18.17 or newer, nothing to install first), with the publishable key from **Dashboard → Setup → Your keys**:
 
 ```sh
 npx @straitlink/cli init --key st_pub_live_… --host <your-handle>.strait.link --dry-run   # show what it will write
@@ -77,7 +77,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
   -d '{"publishableKey":"st_pub_live_…","url":"https://<your-handle>.strait.link/summer","platform":"android"}'
 ```
 
-**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **Dashboard → Get started** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
+**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **Dashboard → Setup → Your keys** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
 
 **3. Wire it.** Paste the `createStrait` block from [Use](#use) into your app's entry file, with your key and link address, and log every link: `strait.onLink((e) => console.log('Strait link:', e.matched, e.path, e.params));`. Rebuild, because the SDK adds native code.
 
@@ -121,7 +121,7 @@ its exact deferred match; `expo-application` / `react-native-device-info` give t
 
 ### Expo: the config plugin
 
-Add the plugin with your link domain (Dashboard → Get started) and, if you use one, your custom scheme:
+Add the plugin with your link domain (Dashboard → Setup → Your keys) and, if you use one, your custom scheme:
 
 ```json
 {
@@ -140,6 +140,51 @@ Several domains (a custom domain too) go in the same list. Expo Go can't open yo
 **You should see:** after `npx expo prebuild`, `android/app/src/main/AndroidManifest.xml` has
 `<intent-filter android:autoVerify="true">` with `android:host="<your-handle>.strait.link"`, and
 `ios/<App>/<App>.entitlements` lists `applinks:<your-handle>.strait.link`.
+
+### Bare React Native on iPhone: pass links to React Native (AppDelegate)
+
+Expo writes this for you. In a bare app, iOS hands a tapped link to your AppDelegate, and React Native only
+sees it if the AppDelegate passes it on to `RCTLinkingManager`. Without these lines a link tapped while the app
+is open, or any https link (Universal Link), never reaches `onLink`. Add the Associated Domains entry
+(`applinks:<your-handle>.strait.link`) and your scheme under Info → URL Types in Xcode too.
+
+React Native 0.77 and later (`ios/<App>/AppDelegate.swift`), inside `class AppDelegate`:
+
+```swift
+// at the top: import React
+func application(_ app: UIApplication, open url: URL,
+                 options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+  return RCTLinkingManager.application(app, open: url, options: options)
+}
+
+func application(_ application: UIApplication, continue userActivity: NSUserActivity,
+                 restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+  return RCTLinkingManager.application(application, continue: userActivity, restorationHandler: restorationHandler)
+}
+```
+
+Before 0.77 (`ios/<App>/AppDelegate.mm`): add `#import <React/RCTLinkingManager.h>` at the top, then inside
+`@implementation AppDelegate`:
+
+```objc
+- (BOOL)application:(UIApplication *)application
+            openURL:(NSURL *)url
+            options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options
+{
+  return [RCTLinkingManager application:application openURL:url options:options];
+}
+
+- (BOOL)application:(UIApplication *)application
+    continueUserActivity:(nonnull NSUserActivity *)userActivity
+      restorationHandler:(nonnull void (^)(NSArray<id<UIUserActivityRestoring>> * _Nullable))restorationHandler
+{
+  return [RCTLinkingManager application:application
+                   continueUserActivity:userActivity
+                     restorationHandler:restorationHandler];
+}
+```
+
+`npx @straitlink/cli init` prints the right version for your React Native.
 
 ### New Architecture
 
@@ -160,7 +205,7 @@ import * as Application from 'expo-application';
 import { createStrait, fromPlayInstallReferrer } from '@straitlink/react-native';
 
 const strait = createStrait({
-  publishableKey: 'st_pub_live_…',                         // Dashboard → Get started (safe in apps; never the secret key)
+  publishableKey: 'st_pub_live_…',                         // Dashboard → Setup → Your keys (safe in apps; never the secret key)
   endpoint: 'https://<your-handle>.strait.link',           // your workspace's link domain
   storage: AsyncStorage,                                   // required for reliable analytics
   installReferrer: fromPlayInstallReferrer(PlayInstallReferrer),
@@ -327,7 +372,7 @@ if (__DEV__) {
 ```
 
 An `error` line ends with what to do, e.g. `error app.missing: hilltop.strait.link doesn't list
-com.example.app. Fix: Add com.example.app in Dashboard → Apps & stores (listed now: …)`. It returns
+com.example.app. Fix: Add com.example.app in Dashboard → Apps & stores, or in step 2 of your developer page (listed now: …)`. It returns
 `{ ok, findings: [{ id, severity, title, fix }] }`; `ok` is false when any finding is an `error`. On
 Android, pass `certSha256: ['AB:CD:…']` (from `./gradlew signingReport`) to also check this build's
 signing certificate. The free web checker and the docs cover what the app can't see (intent filters,

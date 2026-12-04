@@ -196,7 +196,7 @@ export interface LinkStart {
 }
 
 export interface CreateStraitConfig {
-  /** Workspace publishable key (st_pub_live_…), Dashboard → Get started. */
+  /** Workspace publishable key (st_pub_live_…), Dashboard → Setup → Your keys. */
   publishableKey: string;
   /** Your Strait link host, e.g. https://<your-handle>.strait.link */
   endpoint: string;

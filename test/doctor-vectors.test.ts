@@ -18,4 +18,13 @@ describe('doctor-vectors.json', () => {
     });
     expect(report).toEqual({ ok: v.ok, findings: v.findings });
   });
+  // ADR 0002 amendment (4 Dec 2026, S7 item 6): a developer without a dashboard account fixes the app's
+  // IDs on step 2 of their developer page, and the dashboard names are today's (Setup → Your keys, Settings → Keys).
+  it('names the developer page wherever it sends people to Apps & stores, and only live dashboard screens', () => {
+    const fixes = vectors.flatMap((v: any) => v.findings.map((f: any) => [f.id, f.fix] as const));
+    const appFixes = fixes.filter(([id]: any) => ['app.none', 'app.missing', 'cert.missing'].includes(id));
+    expect(appFixes.length).toBeGreaterThan(5);
+    for (const [, fix] of appFixes) expect(fix).toMatch(/Dashboard → Apps & stores, or (?:in )?step 2 of your developer page/);
+    for (const [, fix] of fixes) expect(fix).not.toMatch(/Get started|Secret keys/);
+  });
 });

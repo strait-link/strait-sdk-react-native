@@ -32,7 +32,7 @@ describe('doctorFindings: key', () => {
       id: 'key.secret',
       severity: 'error',
       title: 'This is a secret key, not the publishable key',
-      fix: 'Use the publishable key (st_pub_…) from Dashboard → Get started, and revoke this secret key in Dashboard → Settings → Secret keys: it has been inside your app.',
+      fix: 'Use the publishable key (st_pub_…) from Dashboard → Setup → Your keys, and revoke this secret key in Dashboard → Settings → Keys: it has been inside your app.',
     });
   });
   it.each(['', 'bk_pub_x', 'pub_live_x'])('key.invalid for %j', (k) => {
@@ -40,7 +40,7 @@ describe('doctorFindings: key', () => {
       id: 'key.invalid',
       severity: 'error',
       title: 'Not a publishable key',
-      fix: 'Copy the publishable key (st_pub_…) from Dashboard → Get started.',
+      fix: 'Copy the publishable key (st_pub_…) from Dashboard → Setup → Your keys.',
     });
   });
 });
@@ -54,7 +54,7 @@ describe('doctorFindings: endpoint', () => {
         id: 'endpoint.invalid',
         severity: 'error',
         title: "The endpoint isn't an https link domain",
-        fix: 'Set endpoint to your link domain from Dashboard → Get started, e.g. https://<handle>.strait.link.',
+        fix: 'Set endpoint to your link domain from Dashboard → Setup → Your keys, e.g. https://<handle>.strait.link.',
       },
     ]);
     expect(r.ok).toBe(false);
@@ -72,7 +72,7 @@ describe.each(['android', 'ios'] as const)('doctorFindings: host checks (%s)', (
       id: 'host.unreachable',
       severity: 'error',
       title: "Can't reach acme.strait.link",
-      fix: 'Check that endpoint is your link domain (Dashboard → Get started) and that this device is online.',
+      fix: 'Check that endpoint is your link domain (Dashboard → Setup → Your keys) and that this device is online.',
     });
     expect(r.ok).toBe(false);
   });
@@ -88,7 +88,7 @@ describe.each(['android', 'ios'] as const)('doctorFindings: host checks (%s)', (
       id: 'host.file_missing',
       severity: 'error',
       title: `acme.strait.link doesn't serve ${file}`,
-      fix: 'Use your Strait link domain as endpoint (Dashboard → Get started); Strait serves this file there.',
+      fix: 'Use your Strait link domain as endpoint (Dashboard → Setup → Your keys); Strait serves this file there.',
     });
   });
 
@@ -96,7 +96,7 @@ describe.each(['android', 'ios'] as const)('doctorFindings: host checks (%s)', (
     id: 'app.none',
     severity: 'error',
     title: `No ${platform === 'android' ? 'Android' : 'iOS'} app is set up for acme.strait.link`,
-    fix: `Fill in Dashboard → Apps & stores (${platform === 'android' ? 'package name and SHA-256 fingerprint' : 'Team ID and bundle ID'}), wait a minute, then check again. Already done? Make sure acme.strait.link is your link domain from Dashboard → Get started.`,
+    fix: `Fill in Dashboard → Apps & stores, or step 2 of your developer page (${platform === 'android' ? 'package name and SHA-256 fingerprint' : 'Team ID and bundle ID'}), wait a minute, then check again. Already done? Make sure acme.strait.link is your link domain from Dashboard → Setup → Your keys.`,
   };
 
   it('app.none when the file lists no app', () => {
@@ -136,7 +136,7 @@ describe('doctorFindings: Android app and certificate', () => {
       id: 'cert.missing',
       severity: 'error',
       title: "This build's signing certificate isn't listed for com.acme.app",
-      fix: `Add ${OTHER_FP} in Dashboard → Apps & stores. Debug, release and Play App Signing keys each have their own fingerprint.`,
+      fix: `Add ${OTHER_FP} in Dashboard → Apps & stores, or in step 2 of your developer page. Debug, release and Play App Signing keys each have their own fingerprint.`,
     });
     expect(r.ok).toBe(false);
   });
@@ -153,7 +153,7 @@ describe('doctorFindings: Android app and certificate', () => {
         id: 'app.missing',
         severity: 'error',
         title: "acme.strait.link doesn't list com.acme.nope",
-        fix: 'Add com.acme.nope in Dashboard → Apps & stores (listed now: com.acme.app, com.acme.other).',
+        fix: 'Add com.acme.nope in Dashboard → Apps & stores, or in step 2 of your developer page (listed now: com.acme.app, com.acme.other).',
       },
     ]);
   });
@@ -188,7 +188,7 @@ describe('doctorFindings: iOS app', () => {
       id: 'app.missing',
       severity: 'error',
       title: "acme.strait.link doesn't list in.other.app",
-      fix: 'Add in.other.app in Dashboard → Apps & stores (listed now: TEAM123456.com.acme.app, TEAM123456.com.acme.clip).',
+      fix: 'Add in.other.app in Dashboard → Apps & stores, or in step 2 of your developer page (listed now: TEAM123456.com.acme.app, TEAM123456.com.acme.clip).',
     });
   });
 
@@ -269,7 +269,7 @@ describe('strait.doctor()', () => {
       expect(log).toHaveBeenCalledTimes(2);
       expect(log.mock.calls.map((c) => c[0])).toEqual([
         '[Strait doctor] ok key.ok: Publishable key is set',
-        "[Strait doctor] error host.file_missing: acme.strait.link doesn't serve assetlinks.json. Fix: Use your Strait link domain as endpoint (Dashboard → Get started); Strait serves this file there.",
+        "[Strait doctor] error host.file_missing: acme.strait.link doesn't serve assetlinks.json. Fix: Use your Strait link domain as endpoint (Dashboard → Setup → Your keys); Strait serves this file there.",
       ]);
     } finally {
       delete g.__DEV__;
