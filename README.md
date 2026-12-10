@@ -67,7 +67,7 @@ npx expo install @straitlink/react-native @react-native-async-storage/async-stor
 Bare React Native (then swap `expo-application` for `react-native-device-info`, see [Use](#use)):
 
 ```sh
-npm install @straitlink/react-native @react-native-async-storage/async-storage react-native-play-install-referrer react-native-device-info
+npm install @straitlink/react-native @react-native-async-storage/async-storage@^2 react-native-play-install-referrer react-native-device-info
 ```
 
 **2. Check your key and a link.** In **Dashboard → Links**, make a link with the path `summer` and the destination `https://shop.example.com/product/42`. Then ask Strait about it the way this SDK will:
@@ -113,7 +113,7 @@ The setup in [Use](#use) also needs these (it imports them; without them the app
 # Expo
 npx expo install @react-native-async-storage/async-storage react-native-play-install-referrer expo-application
 # Bare React Native
-npm install @react-native-async-storage/async-storage react-native-play-install-referrer react-native-device-info
+npm install @react-native-async-storage/async-storage@^2 react-native-play-install-referrer react-native-device-info   # 3.x does not build on React Native 0.89 yet
 ```
 
 AsyncStorage keeps the once-per-install flag and unsent reports; the Play Install Referrer gives Android
