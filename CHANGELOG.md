@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.8 (10 Dec 2026)
+
+- SDK-25: `fromRNClipboard(Clipboard)` for `@react-native-clipboard/clipboard`. Its `hasWebURL` is iOS's
+  `detectPatterns(.probableWebURL)`, which sees the Paste handoff link the tap page copies as plain text, with no
+  prompt (falls back to `hasURL` before iOS 14). `fromExpoClipboard` is deprecated for Paste handoff: expo-clipboard's
+  `hasUrlAsync` is iOS `hasURLs`, false for a link copied as text (iOS 26.5 simulator, 10 Dec 2026), so the paste step
+  never found the link.
+- S7.c: when this launch's `/v1/match` reply says Paste handoff is on (iPhone), `doctor()` adds a warning:
+  `paste.no_adapter` (no `clipboard` passed) or `paste.adapter_blind` (`fromExpoClipboard`). Warnings never make
+  `ok` false; the choice is still never stored.
+
 ## 0.11.7 (10 Dec 2026)
 
 - `doctor()` fixes point where a developer can act, in the V13 dashboard's words (shared-spec ADR 0002 amendment,

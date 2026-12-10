@@ -428,17 +428,23 @@ stores it.
 | off | on | Paste handoff only: the SDK reads the clipboard and claims the link. |
 | on | on | Device matching first; the clipboard is read only when it finds no match. |
 
-For Paste handoff, pass a clipboard adapter (without one the SDK skips that step):
+For Paste handoff, pass a clipboard adapter (without one the SDK skips that step, and `doctor()` warns
+`paste.no_adapter`). Use `@react-native-clipboard/clipboard` (works in bare apps and Expo development builds):
 
 ```ts
-import * as Clipboard from 'expo-clipboard';
-import { createStrait, fromExpoClipboard } from '@straitlink/react-native';
+import Clipboard from '@react-native-clipboard/clipboard';
+import { createStrait, fromRNClipboard } from '@straitlink/react-native';
 
 const strait = createStrait({
-  publishableKey, endpoint,
-  clipboard: fromExpoClipboard(Clipboard), // or { hasProbableWebUrl, readText } from @react-native-clipboard/clipboard
+  // …
+  clipboard: fromRNClipboard(Clipboard),
 });
 ```
+
+Its `hasWebURL` is iOS's `detectPatterns(.probableWebURL)`, which sees the handoff link the tap page copies as plain
+text, with no prompt. `fromExpoClipboard` (expo-clipboard's `hasUrlAsync`, iOS `hasURLs`) does not: `hasURLs` is
+false for a link copied as text (measured on the iOS 26.5 simulator, 10 Dec 2026), so the paste step never finds the
+link; `doctor()` warns `paste.adapter_blind`.
 
 On the first launch only (iOS only), the SDK always calls `/v1/match` first (that
 counts the install, and the reply carries your choice). If it matched, the clipboard
@@ -446,7 +452,7 @@ is never touched and no prompt shows. The SDK goes on to the clipboard only when
 the reply arrived, found no match and says `pasteHandoff: true`. If `/v1/match` gets
 no answer (or 429 / 5xx), the choice is unknown, so the clipboard is not touched
 and the check runs again next launch (`reason: 'network'`). For the clipboard, the SDK first asks the adapter whether the clipboard
-probably holds a URL (`hasUrlAsync`, iOS `hasURLs`: **no prompt**). Only if it does
+probably holds a URL (`hasWebURL`, iOS `detectPatterns(.probableWebURL)`: **no prompt**). Only if it does
 does it read the text, and **iOS then shows its "Allow Paste" prompt**. If the text is
 a Strait handoff link, the SDK sends just its token to `POST /v1/handoff/claim` for an
 exact match (`route: 'clipboard'`); anything else never leaves the phone, and the SDK
