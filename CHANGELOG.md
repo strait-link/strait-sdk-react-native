@@ -1,12 +1,15 @@
 # Changelog
 
-## 0.11.7 (4 Dec 2026)
+## 0.11.7 (10 Dec 2026)
 
-- `doctor()` fixes name the dashboard's current screens (Setup → Your keys, Settings → Keys) and, wherever they send
-  you to Apps & stores, also "step 2 of your developer page" for a developer without a dashboard account
-  (shared-spec ADR 0002 amendment, 4 Dec 2026). Same wording in every Strait SDK and the CLI; doctor vectors regenerated.
+- `doctor()` fixes point where a developer can act, in the V13 dashboard's words (shared-spec ADR 0002 amendment,
+  10 Dec 2026): app IDs and fingerprints → "step 2 of your developer page or Settings › Your app and website"; the
+  publishable key and link domain → "step 1 of your developer page"; a secret key in the app → revoke it in "your
+  developer page › Keys". No retired screen names (Get started, Apps & stores, Secret keys). Same wording in every
+  Strait SDK and the CLI; doctor vectors regenerated (byte-identical copies).
 - README: the iPhone AppDelegate lines a bare React Native app needs (`RCTLinkingManager`, Swift for React Native
   0.77 and later, Objective-C `AppDelegate.mm` before), so links tapped while the app is open reach `onLink`.
+  The React Native 0.89 template's `SceneDelegate.swift` already does it (checked 10 Dec 2026).
 
 ## 0.11.6 (10 Nov 2026)
 

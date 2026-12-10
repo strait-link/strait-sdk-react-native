@@ -73,12 +73,12 @@ export function doctorFindings(input: DoctorInput): DoctorReport {
   const key = input.publishableKey ?? '';
   if (key.startsWith('st_pub_')) findings.push(ok('key.ok', 'Publishable key is set'));
   else if (key.startsWith('st_live_') || key.startsWith('st_test_'))
-    findings.push(err('key.secret', 'This is a secret key, not the publishable key', 'Use the publishable key (st_pub_…) from Dashboard → Setup → Your keys, and revoke this secret key in Dashboard → Settings → Keys: it has been inside your app.'));
-  else findings.push(err('key.invalid', 'Not a publishable key', 'Copy the publishable key (st_pub_…) from Dashboard → Setup → Your keys.'));
+    findings.push(err('key.secret', 'This is a secret key, not the publishable key', 'Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in your developer page › Keys: it has been inside your app.'));
+  else findings.push(err('key.invalid', 'Not a publishable key', 'Copy the publishable key (st_pub_…) from step 1 of your developer page.'));
 
   const host = doctorHost(input.endpoint ?? '');
   if (!host) {
-    findings.push(err('endpoint.invalid', "The endpoint isn't an https link domain", 'Set endpoint to your link domain from Dashboard → Setup → Your keys, e.g. https://<handle>.strait.link.'));
+    findings.push(err('endpoint.invalid', "The endpoint isn't an https link domain", 'Set endpoint to your link domain from step 1 of your developer page, e.g. https://<handle>.strait.link.'));
   } else if (input.file) findings.push(...hostFindings(input, host, input.file));
   return { ok: !findings.some((f) => f.severity === 'error'), findings };
 }
@@ -93,18 +93,18 @@ const notConfigured = (file: { status?: number; body?: string }) => file.status 
 function hostFindings(input: DoctorInput, host: string, file: { status?: number; body?: string }): DoctorFinding[] {
   const android = input.platform === 'android';
   if (file.status === undefined)
-    return [err('host.unreachable', `Can't reach ${host}`, 'Check that endpoint is your link domain (Dashboard → Setup → Your keys) and that this device is online.')];
+    return [err('host.unreachable', `Can't reach ${host}`, 'Check that endpoint is your link domain (step 1 of your developer page) and that this device is online.')];
   const apps = file.status === 200 ? listedApps(input.platform, file.body ?? '') : null;
   if (!apps && !notConfigured(file))
-    return [err('host.file_missing', `${host} doesn't serve ${android ? 'assetlinks.json' : 'apple-app-site-association'}`, 'Use your Strait link domain as endpoint (Dashboard → Setup → Your keys); Strait serves this file there.')];
+    return [err('host.file_missing', `${host} doesn't serve ${android ? 'assetlinks.json' : 'apple-app-site-association'}`, 'Use your Strait link domain as endpoint (step 1 of your developer page); Strait serves this file there.')];
   if (!apps?.size)
-    return [err('app.none', `No ${android ? 'Android' : 'iOS'} app is set up for ${host}`, `Fill in Dashboard → Apps & stores, or step 2 of your developer page (${android ? 'package name and SHA-256 fingerprint' : 'Team ID and bundle ID'}), wait a minute, then check again. Already done? Make sure ${host} is your link domain from Dashboard → Setup → Your keys.`)];
+    return [err('app.none', `No ${android ? 'Android' : 'iOS'} app is set up for ${host}`, `Fill in step 2 of your developer page or Settings › Your app and website (${android ? 'package name and SHA-256 fingerprint' : 'Team ID and bundle ID'}), wait a minute, then check again. Already done? Make sure ${host} is your link domain from step 1 of your developer page.`)];
 
   const listed = [...apps.keys()].join(', ');
   const app = input.appId?.trim();
   if (!app) return [{ id: 'app.unknown', severity: 'warn', title: `${host} lists ${listed}`, fix: 'Make sure your app is one of these.' }];
   const match = android ? (apps.has(app) ? app : undefined) : [...apps.keys()].find((id) => id.endsWith(`.${app}`));
-  if (!match) return [err('app.missing', `${host} doesn't list ${app}`, `Add ${app} in Dashboard → Apps & stores, or in step 2 of your developer page (listed now: ${listed}).`)];
+  if (!match) return [err('app.missing', `${host} doesn't list ${app}`, `Add ${app} in step 2 of your developer page or Settings › Your app and website (listed now: ${listed}).`)];
 
   const out = [ok('app.listed', `${host} lists ${match}`)];
   const certs = android ? (input.certSha256 ?? []).map(normFp).filter(Boolean) : [];
@@ -113,7 +113,7 @@ function hostFindings(input: DoctorInput, host: string, file: { status?: number;
     out.push(
       certs.some((c) => fps.includes(c))
         ? ok('cert.listed', "This build's signing certificate is listed")
-        : err('cert.missing', `This build's signing certificate isn't listed for ${app}`, `Add ${certs.join(', ')} in Dashboard → Apps & stores, or in step 2 of your developer page. Debug, release and Play App Signing keys each have their own fingerprint.`),
+        : err('cert.missing', `This build's signing certificate isn't listed for ${app}`, `Add ${certs.join(', ')} in step 2 of your developer page or Settings › Your app and website. Debug, release and Play App Signing keys each have their own fingerprint.`),
     );
   }
   return out;

@@ -121,7 +121,7 @@ its exact deferred match; `expo-application` / `react-native-device-info` give t
 
 ### Expo: the config plugin
 
-Add the plugin with your link domain (Dashboard → Setup → Your keys) and, if you use one, your custom scheme:
+Add the plugin with your link domain (step 1 of your developer page) and, if you use one, your custom scheme:
 
 ```json
 {
@@ -143,8 +143,11 @@ Several domains (a custom domain too) go in the same list. Expo Go can't open yo
 
 ### Bare React Native on iPhone: pass links to React Native (AppDelegate)
 
-Expo writes this for you. In a bare app, iOS hands a tapped link to your AppDelegate, and React Native only
-sees it if the AppDelegate passes it on to `RCTLinkingManager`. Without these lines a link tapped while the app
+Expo writes this for you, and so does the React Native 0.89 template: its `ios/<App>/SceneDelegate.swift`
+already calls `RCTLinkingManager.scene(…)`, so there is nothing to add (`strait init` checks and says so). An app
+with a `SceneDelegate.swift` that lacks those two calls needs them there, not in the AppDelegate (a scene app never
+calls the AppDelegate's open-URL methods). Otherwise, in a bare app, iOS hands a tapped link to your AppDelegate, and
+React Native only sees it if the AppDelegate passes it on to `RCTLinkingManager`. Without these lines a link tapped while the app
 is open, or any https link (Universal Link), never reaches `onLink`. Add the Associated Domains entry
 (`applinks:<your-handle>.strait.link`) and your scheme under Info → URL Types in Xcode too.
 
@@ -372,7 +375,7 @@ if (__DEV__) {
 ```
 
 An `error` line ends with what to do, e.g. `error app.missing: hilltop.strait.link doesn't list
-com.example.app. Fix: Add com.example.app in Dashboard → Apps & stores, or in step 2 of your developer page (listed now: …)`. It returns
+com.example.app. Fix: Add com.example.app in step 2 of your developer page or Settings › Your app and website (listed now: …)`. It returns
 `{ ok, findings: [{ id, severity, title, fix }] }`; `ok` is false when any finding is an `error`. On
 Android, pass `certSha256: ['AB:CD:…']` (from `./gradlew signingReport`) to also check this build's
 signing certificate. The free web checker and the docs cover what the app can't see (intent filters,
