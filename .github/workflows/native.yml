@@ -18,6 +18,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # JDK 17 pinned: the runner's default JDK moved past 24, which prints "WARNING: A restricted method in
+      # java.lang.System has been called" during CMake configure, and AGP fails configureCMake on that output.
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
