@@ -119,6 +119,7 @@ export {
   createStrait,
   fromPlayInstallReferrer,
   fromExpoClipboard,
+  fromRNClipboard,
   type ClipboardAccess,
   type Strait,
   type StraitRuntime,
