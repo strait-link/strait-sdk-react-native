@@ -32,7 +32,7 @@ describe('doctorFindings: key', () => {
       id: 'key.secret',
       severity: 'error',
       title: 'This is a secret key, not the publishable key',
-      fix: 'Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in your developer page › Keys: it has been inside your app.',
+      fix: 'Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in Developer › Keys (sign in to Strait): it has been inside your app.',
     });
   });
   it.each(['', 'bk_pub_x', 'pub_live_x'])('key.invalid for %j', (k) => {
