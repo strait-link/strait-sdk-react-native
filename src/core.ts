@@ -606,3 +606,69 @@ export function sha256Hex(s: string): string {
   }
   return h.map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('');
 }
+
+// ── J15: "please update the app" (engine ADR 0240) ─────────────────────────
+
+/** The leading numeric part of a version (`3.10.1-beta` → [3, 10, 1]), or null. */
+function versionParts(v: unknown): number[] | null {
+  const m = typeof v === 'string' ? /^\d+(\.\d+)*/.exec(v.trim()) : null;
+  return m ? m[0].split('.').map(Number) : null;
+}
+
+/**
+ * Compares two app versions by their leading numeric part, segment by segment as integers, a missing segment = 0
+ * ("3.9" < "3.10", "4" == "4.0.0", "3.10.1-beta" == "3.10.1"). Negative, 0 or positive; null when either has no
+ * numeric start (an unknown version is never "too old").
+ */
+export function compareAppVersions(a: unknown, b: unknown): number | null {
+  const x = versionParts(a);
+  const y = versionParts(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/** What the SDK hands `onUpdateRequired`: this app is older than the workspace's minimum for this OS. */
+export interface UpdateRequiredInfo {
+  /** The running app's version (config.appVersion). */
+  appVersion: string;
+  /** The oldest version the workspace accepts (Dashboard, Apps page). */
+  minVersion: string;
+  /** Where to update (App Store / Google Play), when the engine knows it. */
+  storeUrl?: string;
+  /** Where the link goes (not delivered to onLink). */
+  url?: string;
+}
+
+/** `appUpdate.<os>` of a link answer (/v1/resolve, /v1/lookup, /v1/match, /v1/referrer), or null. https store URLs only. */
+export function replyAppUpdate(appUpdate: unknown, os: string): { minVersion: string; storeUrl?: string } | null {
+  const e = appUpdate && typeof appUpdate === 'object' ? (appUpdate as Record<string, any>)[os] : null;
+  if (!e || typeof e !== 'object' || versionParts(e.minVersion) === null) return null;
+  const storeUrl = typeof e.storeUrl === 'string' && e.storeUrl.startsWith('https://') ? e.storeUrl : undefined;
+  return storeUrl ? { minVersion: e.minVersion, storeUrl } : { minVersion: e.minVersion };
+}
+
+/** The update info when this app (`appVersion`) is older than the answer's minimum for `os`; else null. */
+export function updateRequired(appUpdate: unknown, os: string, appVersion: unknown, url: string | undefined): UpdateRequiredInfo | null {
+  const min = replyAppUpdate(appUpdate, os);
+  const app = cleanVersion(appVersion);
+  const cmp = min && app ? compareAppVersions(app, min.minVersion) : null;
+  if (cmp === null || cmp >= 0) return null;
+  return { appVersion: app!, ...min!, ...(url ? { url } : {}) };
+}
+
+/** The words of the default update sheet (book frame J15). */
+export function updateSheetWords(os: string, appName?: string): { title: string; message: string; update: string; notNow: string } {
+  const name = appName?.trim();
+  return {
+    title: 'Update the app to see this',
+    message: name
+      ? `This page needs a newer ${name} app. It takes about a minute.`
+      : 'This page needs a newer version of this app. It takes about a minute.',
+    update: os === 'ios' ? 'Update in the App Store' : 'Update on Google Play',
+    notNow: 'Not now',
+  };
+}

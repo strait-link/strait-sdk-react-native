@@ -31,7 +31,9 @@ import {
   retryDelayMs,
   splitUrl,
   userIdField,
+  updateRequired,
   type DeviceClass,
+  type UpdateRequiredInfo,
 } from './core.js';
 import { doctorFindings, doctorHost, type DoctorFinding, type DoctorReport } from './doctor.js';
 
@@ -133,6 +135,8 @@ export interface StraitRuntime {
    * (strait_click); other page URLs reach the link callback, unreported. Left out = an app.
    */
   isWeb?(): boolean;
+  /** J15: the default "please update the app" prompt (the React Native runtimes supply one). */
+  updatePrompt?(info: UpdateRequiredInfo): void;
 }
 
 /** Persistent key/value storage, e.g. @react-native-async-storage/async-storage. */
@@ -241,6 +245,13 @@ export interface CreateStraitConfig {
    * answer always wins. Default false: on until `setEnabled(false)`.
    */
   waitForConsent?: boolean;
+  /**
+   * J15: the app is older than the minimum version the workspace set on the Dashboard Apps page for a link it
+   * opened. The link is not handed to onLink (the old app would land on the wrong page); this runs instead, at
+   * most once per launch. Left out = the SDK's own sheet (mount `<StraitUpdateSheet />`, else an Alert).
+   * Needs `appVersion`: without it the app is never "too old".
+   */
+  onUpdateRequired?: (info: UpdateRequiredInfo) => void;
   /** Tests / custom platforms. */
   runtime?: StraitRuntime;
   fetch?: typeof fetch;
@@ -435,8 +446,20 @@ export function createStrait(config: CreateStraitConfig): Strait {
   const announce = (s: LinkStart) => {
     for (const cb of startListeners) safely(cb, s);
   };
-  const emit = (id: string, e: Omit<LinkEvent, 'id'>) => {
+  let updatePrompted = false;
+  /**
+   * `appUpdate` = the engine answer's field (J15): a matched link this app is too old for is not delivered; the
+   * update prompt (the host's hook, else the runtime's sheet) runs instead, once per launch.
+   */
+  const emit = (id: string, e: Omit<LinkEvent, 'id'>, appUpdate?: unknown, r?: StraitRuntime) => {
     const event = { id, ...e };
+    const update = e.matched && appUpdate && r ? updateRequired(appUpdate, r.platform(), config.appVersion, e.url) : null;
+    if (update) {
+      const prompt = config.onUpdateRequired ?? r?.updatePrompt?.bind(r);
+      if (!updatePrompted && prompt) safely(prompt, update);
+      updatePrompted = true;
+      return event;
+    }
     events.push(event);
     for (const cb of listeners) safely(cb, event);
     return event;
@@ -607,7 +630,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
       return emit(id, {
         kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched, reason: matched ? undefined : str(json.reason) ?? 'disabled',
         ...destination(matched ? str(json.longUrl) : undefined), linkId: str(json.linkId), ms: r.now() - t0, at: t0,
-      });
+      }, json.appUpdate, r);
     };
     if (c.needsResolve && !on) return lookupOnly();
     if (c.needsResolve) {
@@ -629,7 +652,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
           kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched, reason,
           ...destination(matched ? json.longUrl : undefined), linkId: json.linkId,
           ms: r.now() - t0, at: t0,
-        });
+        }, json.appUpdate, r);
       } catch {
         // Switched off while the resolve was out (F4): route the way an opted-out tap does.
         if (!(await isEnabled())) return lookupOnly();
@@ -674,7 +697,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
     const done = (e: Omit<LinkEvent, 'id'>): LinkEvent => {
       if (quiet()) return { id, ...e };
       if (record && e.matched) lastLinkOpen = { openId: id, at: t0 }; // B29: the install's own link open
-      return emit(id, e);
+      return emit(id, e, appUpdate, r);
     };
     // No answer, 429 or 5xx = try again next launch (reported as 'network').
     const answered = async (path: string, body: unknown) => {
@@ -685,6 +708,8 @@ export function createStrait(config: CreateStraitConfig): Strait {
     // B19: the workspace's live Paste handoff switch, from this launch's
     // /v1/match reply only. Never stored: the next check asks the engine again.
     let pasteHandoff = false;
+    /** J15: the matched answer's appUpdate (/v1/referrer or /v1/match). */
+    let appUpdate: unknown;
     // Signal matching (B7 referrer / B8 match). Returns the event, not emitted.
     const signal = async (): Promise<Omit<LinkEvent, 'id'>> => {
       // B26: the raw Play referrer rides on the calls that record the install, so the install keeps its campaign.
@@ -699,6 +724,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
             publishableKey: config.publishableKey, linkId, clickId, platform: 'android', ...tag, ...versions, ...install,
           });
           if (json.matched) {
+            appUpdate = json.appUpdate;
             if (record) noteTap(replyClickId(json.clickId, clickId), t0);
             return {
               kind: 'deferred', route: 'install_referrer', appState: 'closed', matched: true,
@@ -717,6 +743,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
       const again = v4 ? await answered(v4, body).then((res) => res.json, () => null) : null;
       const json = again?.matched === true ? again : first;
       if (record && json.matched === true) noteTap(replyClickId(json.clickId), t0);
+      appUpdate = json.appUpdate;
       return {
         kind: 'deferred', route: 'fingerprint', appState: 'closed', matched: json.matched === true,
         reason: json.matched ? undefined : 'no_match', ...destination(json.matched ? json.longUrl : undefined),
