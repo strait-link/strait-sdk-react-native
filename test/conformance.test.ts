@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AppStateTracker, browserScreenWidth, portraitScreenWidth, classifyUrl, normalizeLinkHosts, parseStraitClick, parseStraitLink,
   pruneOpenQueue, shouldRetryReport, splitUrl, takeClickId, eventClickId, replyClickId, reportUrl, staleTap, parseHandoffUrl, deviceClassForSize, firstLaunchState, retryDelayMs, installReferrerField, userIdField,
-  ATTRIBUTION_WINDOW_MS, INSTALL_REFERRER_MAX, USER_ID_MAX, screenNote, SCREEN_WINDOW_MS, OPEN_QUEUE_MAX, OPEN_QUEUE_MAX_AGE_MS, RESUME_WINDOW_MS, TRANSIENT_PAUSE_MS,
+  ATTRIBUTION_WINDOW_MS, INSTALL_REFERRER_MAX, USER_ID_MAX, screenNote, SCREEN_WINDOW_MS, pendingUpdateLinkDue, UPDATE_LINK_TTL_MS, OPEN_QUEUE_MAX, OPEN_QUEUE_MAX_AGE_MS, RESUME_WINDOW_MS, TRANSIENT_PAUSE_MS,
 } from '../src/core.js';
 
 /** Shared cross-SDK contract (shared-spec/conformance-vectors.json). */
@@ -15,11 +15,14 @@ const NOT_HERE = ['returnNote', 'RETURN_DAYS', 'DAY_MS']; // B28 not on this bra
 describe('conformance vectors', () => {
   it('constants', () => {
     const expected = Object.fromEntries(Object.entries(v.constants).filter(([k]) => !NOT_HERE.includes(k)));
-    expect({ RESUME_WINDOW_MS, TRANSIENT_PAUSE_MS, OPEN_QUEUE_MAX, OPEN_QUEUE_MAX_AGE_MS, ATTRIBUTION_WINDOW_MS, INSTALL_REFERRER_MAX, USER_ID_MAX, SCREEN_WINDOW_MS }).toEqual(expected);
+    expect({ RESUME_WINDOW_MS, TRANSIENT_PAUSE_MS, OPEN_QUEUE_MAX, OPEN_QUEUE_MAX_AGE_MS, ATTRIBUTION_WINDOW_MS, INSTALL_REFERRER_MAX, USER_ID_MAX, SCREEN_WINDOW_MS, UPDATE_LINK_TTL_MS }).toEqual(expected);
   });
   it('every vector group is tested or listed as not on this branch', () => {
     const groups = Object.keys(v).filter((k) => Array.isArray(v[k]));
     expect(groups.filter((g) => NOT_HERE.includes(g))).toEqual(['returnNote']);
+  });
+  it.each(v.pendingUpdateLinkDue)('pendingUpdateLinkDue (B30): $name', ({ stored, appVersion, now, expected }) => {
+    expect(pendingUpdateLinkDue(stored, appVersion, now)).toBe(expected);
   });
   it.each(v.screenNote)('screenNote: $name', ({ screen, last, now, expected }) => {
     expect(screenNote(screen, last, now)).toEqual(expected);
@@ -67,8 +70,8 @@ describe('conformance vectors', () => {
   it.each(v.parseHandoffUrl)('parseHandoffUrl: $name', ({ text, linkHosts, expected }) => {
     expect(parseHandoffUrl(text, linkHosts)).toBe(expected);
   });
-  it('vectors v18', () => {
-    expect(v.version).toBe(18);
+  it('vectors v19', () => {
+    expect(v.version).toBe(19);
   });
   it.each(v.takeClickId)('takeClickId($input)', ({ input, expected }) => {
     expect(takeClickId(input)).toEqual(expected);
