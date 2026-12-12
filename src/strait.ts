@@ -32,6 +32,8 @@ import {
   splitUrl,
   userIdField,
   updateRequired,
+  pendingUpdateLinkDue,
+  keptUpdateLink,
   type DeviceClass,
   type UpdateRequiredInfo,
 } from './core.js';
@@ -247,8 +249,9 @@ export interface CreateStraitConfig {
   waitForConsent?: boolean;
   /**
    * J15: the app is older than the minimum version the workspace set on the Dashboard Apps page for a link it
-   * opened. The link is not handed to onLink (the old app would land on the wrong page); this runs instead, at
-   * most once per launch. Left out = the SDK's own sheet (mount `<StraitUpdateSheet />`, else an Alert).
+   * opened. The link is not handed to onLink (the old app would land on the wrong page); this runs instead, for
+   * every such link. Left out = the SDK's own sheet, once per launch (mount `<StraitUpdateSheet />`, else an Alert).
+   * The link is kept for a day and delivered on the first start() after the update (B30).
    * Needs `appVersion`: without it the app is never "too old".
    */
   onUpdateRequired?: (info: UpdateRequiredInfo) => void;
@@ -392,6 +395,8 @@ const QUEUE_KEY = 'strait.pendingOpens';
 const TAP_KEY = 'strait.lastTap';
 const INSTALL_TIME_KEY = 'strait.installTime';
 const ENABLED_KEY = 'strait.enabled';
+/** F43-1 (B30): the link the update gate withheld, `{url, at, minVersion}`, delivered after the update (24 h). */
+const UPDATE_LINK_KEY = 'strait.pendingUpdateLink';
 /** Per request, like the Android SDK's 10 s connect/read timeouts. */
 const HTTP_TIMEOUT_MS = 10_000;
 export function createStrait(config: CreateStraitConfig): Strait {
@@ -447,17 +452,27 @@ export function createStrait(config: CreateStraitConfig): Strait {
     for (const cb of startListeners) safely(cb, s);
   };
   let updatePrompted = false;
+  /** F43-1: writes of `strait.pendingUpdateLink`, one at a time (the newest withheld link wins). */
+  let updateLinkWrite: Promise<unknown> = Promise.resolve();
+  const keepUpdateLink = (value: string) => {
+    updateLinkWrite = updateLinkWrite
+      .then(async () => {
+        if (await isEnabled()) await storage.setItem(UPDATE_LINK_KEY, value);
+      })
+      .catch(() => undefined);
+  };
   /**
-   * `appUpdate` = the engine answer's field (J15): a matched link this app is too old for is not delivered; the
-   * update prompt (the host's hook, else the runtime's sheet) runs instead, once per launch.
+   * `appUpdate` = the engine answer's field (J15): a matched link this app is too old for is not delivered; it is
+   * kept for a day (F43-1) and the host's hook runs for every such link (L43-2), else the runtime's sheet, once per launch.
    */
   const emit = (id: string, e: Omit<LinkEvent, 'id'>, appUpdate?: unknown, r?: StraitRuntime) => {
     const event = { id, ...e };
     const update = e.matched && appUpdate && r ? updateRequired(appUpdate, r.platform(), config.appVersion, e.url) : null;
     if (update) {
-      const prompt = config.onUpdateRequired ?? r?.updatePrompt?.bind(r);
-      if (!updatePrompted && prompt) safely(prompt, update);
+      if (config.onUpdateRequired) safely(config.onUpdateRequired, update);
+      else if (!updatePrompted && r?.updatePrompt) safely(r.updatePrompt.bind(r), update);
       updatePrompted = true;
+      if (update.url) keepUpdateLink(JSON.stringify({ url: update.url, at: r!.now(), minVersion: update.minVersion }));
       return event;
     }
     events.push(event);
@@ -876,6 +891,15 @@ export function createStrait(config: CreateStraitConfig): Strait {
         firstLaunch = s.firstLaunch;
       }
       isFirstLaunch = firstLaunch;
+      // F43-1 (B30): the link the update gate kept, once the app is new enough (within 24 h). Cleared first: one delivery ever.
+      if (await isEnabled()) {
+        const stored = await storage.getItem(UPDATE_LINK_KEY).catch(() => null);
+        const due = pendingUpdateLinkDue(stored, config.appVersion, r.now());
+        if (due || (stored && !keptUpdateLink(stored, r.now()))) {
+          const cleared = await storage.setItem(UPDATE_LINK_KEY, '').then(() => true, () => false);
+          if (due && cleared) await handleUrl(due, 'closed');
+        }
+      }
       if (initial) {
         // Opened by a link on first launch = the user's intent right now: no
         // deferred check, but this open still counts as the install's first.
@@ -982,7 +1006,8 @@ export function createStrait(config: CreateStraitConfig): Strait {
         // Opting out also deletes what was saved to send later.
         await serial(() => writeQueue([]));
         setTap('');
-        await tapWrite;
+        updateLinkWrite = updateLinkWrite.then(() => storage.setItem(UPDATE_LINK_KEY, '')).catch(() => undefined);
+        await Promise.all([tapWrite, updateLinkWrite]);
         return;
       }
       if (deferredDue) {

@@ -318,7 +318,7 @@ that screen, not only the app.
 Some links open pages your older app versions don't have. On the Dashboard **Apps** page, your developer sets the
 lowest app version that can open your links, for iPhone and Android apart. When a link opens an app older than
 that, the SDK does not hand the link to `onLink` (the old app would land on the wrong page). It asks the person to
-update instead, at most once per app launch. Pass `appVersion` to `createStrait`: without it the app is never
+update instead (the SDK's sheet at most once per app launch). Pass `appVersion` to `createStrait`: without it the app is never
 "too old".
 
 Mount the SDK's sheet once at your app's root. It slides up over your app with "Update the app to see this", one
@@ -338,7 +338,7 @@ export default function App() {
 ```
 
 All three props are optional. Without the sheet mounted the SDK shows an Alert with the same words and buttons.
-To draw your own, set the hook; the SDK then draws nothing:
+To draw your own, set the hook; the SDK then draws nothing and calls the hook for every link the app is too old for:
 
 ```ts
 const strait = createStrait({
@@ -354,6 +354,12 @@ const strait = createStrait({
 Versions are compared by their leading numbers, part by part (3.9 is older than 3.10, 4 equals 4.0.0). A version
 that doesn't start with a number is never "too old". The store button needs your App Store ID (iPhone) or package
 name (Android) on the Apps page; without it the SDK logs one line and shows nothing.
+
+**Strait keeps the link for a day.** The SDK saves the link it held back on the device (the newest one wins). When
+the person updates and opens the app within 24 hours, `start()` hands that link to `onLink` once, like any link
+open, so the app opens right on the page they tapped. A link older than 24 hours is dropped; if the app is still too
+old, the link waits. Nothing is saved while Strait is switched off or waiting for consent, and `setEnabled(false)`
+deletes it (contract B30).
 
 ### Conversion events (revenue on the exact tap)
 

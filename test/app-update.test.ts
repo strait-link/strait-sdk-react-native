@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createStrait, type KeyValueStore, type LinkEvent, type StraitRuntime, type UpdateRequiredInfo } from '../src/index.js';
-import { compareAppVersions, replyAppUpdate, updateRequired, updateSheetWords } from '../src/core.js';
+import { compareAppVersions, pendingUpdateLinkDue, replyAppUpdate, updateRequired, updateSheetWords, UPDATE_LINK_TTL_MS } from '../src/core.js';
 import { attachUpdateSheet, reactNativeUpdatePrompt } from '../src/update-prompt.js';
 
 // J15: a link answer carries `appUpdate.<ios|android> = { minVersion, storeUrl? }` when the workspace set a minimum
@@ -116,7 +116,8 @@ describe('reactNativeUpdatePrompt (default prompt)', () => {
 const LINK = 'https://acme.strait.link/sale';
 const UPDATE = { android: { minVersion: '3.10', storeUrl: 'https://play.google.com/store/apps/details?id=in.hilltopshoes.app' } };
 
-function runtime(platform: 'ios' | 'android', prompt?: (i: UpdateRequiredInfo) => void) {
+const NOW = 1_800_000_000_000;
+function runtime(platform: 'ios' | 'android', prompt?: (i: UpdateRequiredInfo) => void, now = NOW) {
   let urlCb: ((u: string) => void) | null = null;
   const rt: StraitRuntime = {
     platform: () => platform,
@@ -125,17 +126,18 @@ function runtime(platform: 'ios' | 'android', prompt?: (i: UpdateRequiredInfo) =
     getInitialURL: async () => null,
     onURL: (cb) => ((urlCb = cb), () => (urlCb = null)),
     onAppState: () => () => undefined,
-    now: () => 1_800_000_000_000,
+    now: () => now,
     ...(prompt ? { updatePrompt: prompt } : {}),
   };
   return { rt, open: (u: string) => urlCb?.(u) };
 }
-function store(firstLaunchDone = true): KeyValueStore {
+function store(firstLaunchDone = true): KeyValueStore & { data: Map<string, string> } {
   const data = new Map<string, string>(firstLaunchDone ? [['strait.deferredChecked', '1']] : []);
-  return { getItem: async (k) => data.get(k) ?? null, setItem: async (k, v) => void data.set(k, v) };
+  return { data, getItem: async (k) => data.get(k) ?? null, setItem: async (k, v) => void data.set(k, v) };
 }
-function engine(reply: (path: string) => object) {
-  return (async (url: string) => {
+function engine(reply: (path: string) => object, calls: Array<{ path: string; body: any }> = []) {
+  return (async (url: string, init?: { body?: string }) => {
+    calls.push({ path: new URL(url).pathname, body: init?.body ? JSON.parse(init.body) : undefined });
     const json = reply(new URL(url).pathname);
     return { ok: true, status: 200, json: async () => json, headers: { get: () => null } } as unknown as Response;
   }) as unknown as typeof fetch;
@@ -150,22 +152,27 @@ async function launch(opts: {
   hook?: (i: UpdateRequiredInfo) => void;
   prompt?: (i: UpdateRequiredInfo) => void;
   firstLaunchDone?: boolean;
+  storage?: ReturnType<typeof store>;
+  now?: number;
+  waitForConsent?: boolean;
 }) {
-  const { rt, open } = runtime(opts.platform ?? 'android', opts.prompt);
+  const { rt, open } = runtime(opts.platform ?? 'android', opts.prompt, opts.now);
   const events: LinkEvent[] = [];
+  const calls: Array<{ path: string; body: any }> = [];
+  const storage = opts.storage ?? store(opts.firstLaunchDone ?? true);
   const strait = createStrait({
-    publishableKey: 'st_pub_test_x', endpoint: 'https://acme.strait.link', runtime: rt, fetch: engine(opts.reply),
-    storage: store(opts.firstLaunchDone ?? true), appVersion: opts.appVersion,
+    publishableKey: 'st_pub_test_x', endpoint: 'https://acme.strait.link', runtime: rt, fetch: engine(opts.reply, calls),
+    storage, appVersion: opts.appVersion, waitForConsent: opts.waitForConsent,
     ...(opts.hook ? { onUpdateRequired: opts.hook } : {}),
   });
   strait.onLink((e) => events.push(e));
   await strait.start();
   await settle();
-  return { strait, events, open };
+  return { strait, events, open, storage, calls };
 }
 
 describe('the update gate (createStrait)', () => {
-  it('too old: the link is not handed to onLink; the hook runs once per launch', async () => {
+  it('too old: the link is not handed to onLink; the hook runs for every withheld link (L43-2)', async () => {
     const hook = vi.fn();
     const { events, open } = await launch({ appVersion: '3.9', hook, reply: () => resolved({ appUpdate: UPDATE }) });
     open(LINK);
@@ -173,7 +180,7 @@ describe('the update gate (createStrait)', () => {
     open(LINK);
     await settle();
     expect(events).toEqual([]);
-    expect(hook).toHaveBeenCalledOnce();
+    expect(hook).toHaveBeenCalledTimes(2);
     expect(hook).toHaveBeenCalledWith({
       appVersion: '3.9', minVersion: '3.10', storeUrl: 'https://play.google.com/store/apps/details?id=in.hilltopshoes.app', url: 'https://shop.example/p/1',
     });
@@ -227,7 +234,7 @@ describe('the update gate (createStrait)', () => {
 
   it('opted out: the /v1/lookup answer is gated too', async () => {
     const hook = vi.fn();
-    const { strait, events, open } = await launch({
+    const { strait, events, open, storage } = await launch({
       appVersion: '1.0', hook,
       reply: (p) => (p === '/v1/lookup' ? { matched: true, longUrl: 'https://shop.example/p/1', appUpdate: UPDATE } : resolved()),
     });
@@ -236,6 +243,7 @@ describe('the update gate (createStrait)', () => {
     await settle();
     expect(events).toEqual([]);
     expect(hook).toHaveBeenCalledOnce();
+    expect(storage.data.get(KEY) ?? '').toBe(''); // off: the link is not kept (F43-1)
   });
 
   it('deferred: a /v1/referrer (Android) or /v1/match (iPhone) match is gated', async () => {
@@ -254,5 +262,125 @@ describe('the update gate (createStrait)', () => {
     });
     expect(i.events).toEqual([]);
     expect(hookI).toHaveBeenCalledWith({ appVersion: '2', minVersion: '3', url: 'https://shop.example/p/3' });
+  });
+});
+
+// ── F43-1: "Strait keeps the link for a day" (book frame J15, contract B30) ──
+
+const KEY = 'strait.pendingUpdateLink';
+const kept = (url: string, at: number, minVersion: string) => JSON.stringify({ url, at, minVersion });
+
+describe('pendingUpdateLinkDue (pure)', () => {
+  const at = NOW;
+  const s = kept('https://shop.example/p/1', at, '3.10');
+  it('due when new enough inside 24 h', () => {
+    expect(UPDATE_LINK_TTL_MS).toBe(86_400_000);
+    expect(pendingUpdateLinkDue(s, '3.10', at)).toBe('https://shop.example/p/1');
+    expect(pendingUpdateLinkDue(s, '3.10.0', at + UPDATE_LINK_TTL_MS - 1)).toBe('https://shop.example/p/1');
+    expect(pendingUpdateLinkDue(s, '4', at + 1)).toBe('https://shop.example/p/1');
+  });
+  it('null when still too old, expired, clock moved back or invalid', () => {
+    expect(pendingUpdateLinkDue(s, '3.9.9', at + 1)).toBeNull();
+    expect(pendingUpdateLinkDue(s, undefined, at + 1)).toBeNull();
+    expect(pendingUpdateLinkDue(s, '3.10', at + UPDATE_LINK_TTL_MS)).toBeNull();
+    expect(pendingUpdateLinkDue(s, '3.10', at - 1)).toBeNull();
+    for (const bad of [null, '', '{', 'null', '[]', kept('', at, '3.10'), JSON.stringify({ url: 'u', at: String(at), minVersion: '3' }), JSON.stringify({ url: 'u', minVersion: '3' }), JSON.stringify({ url: 'u', at })]) {
+      expect(pendingUpdateLinkDue(bad, '9', at + 1)).toBeNull();
+    }
+  });
+});
+
+describe('the update gate keeps the link for a day (F43-1)', () => {
+  const tooOld = () => resolved({ appUpdate: UPDATE });
+
+  it('keeps the withheld link; a later withheld link replaces it (the newest tap wins)', async () => {
+    const reply = vi.fn((_p: string) => resolved({ appUpdate: UPDATE }));
+    const { open, storage } = await launch({ appVersion: '3.9', hook: vi.fn(), reply });
+    open(LINK);
+    await settle();
+    expect(JSON.parse(storage.data.get(KEY)!)).toEqual({ url: 'https://shop.example/p/1', at: NOW, minVersion: '3.10' });
+    reply.mockImplementation(() => resolved({ longUrl: 'https://shop.example/p/9', appUpdate: UPDATE }));
+    open(LINK);
+    await settle();
+    expect(JSON.parse(storage.data.get(KEY)!)).toEqual({ url: 'https://shop.example/p/9', at: NOW, minVersion: '3.10' });
+  });
+
+  it('the built-in sheet case keeps it too', async () => {
+    const { open, storage } = await launch({ appVersion: '3.9', prompt: vi.fn(), reply: tooOld });
+    open(LINK);
+    await settle();
+    expect(JSON.parse(storage.data.get(KEY)!).url).toBe('https://shop.example/p/1');
+  });
+
+  it('after the update, the next start delivers it once, as a direct open, before any other link', async () => {
+    const storage = store();
+    const first = await launch({ appVersion: '3.9', hook: vi.fn(), reply: tooOld, storage });
+    first.open(LINK);
+    await settle();
+    const next = await launch({ appVersion: '3.10', reply: tooOld, storage, now: NOW + 60_000 });
+    expect(next.events.map((e) => [e.kind, e.matched, e.url])).toEqual([['direct', true, 'https://shop.example/p/1']]);
+    expect(storage.data.get(KEY)).toBe('');
+    const opens = next.calls.filter((c) => c.path === '/v1/open').map((c) => [c.body.kind, c.body.url]);
+    expect(opens).toEqual([['direct', 'https://shop.example/p/1']]);
+    const again = await launch({ appVersion: '3.10', reply: tooOld, storage, now: NOW + 120_000 });
+    expect(again.events).toEqual([]);
+  });
+
+  it('still too old on the next start: nothing delivered, the link stays (inside 24 h)', async () => {
+    const storage = store();
+    storage.data.set(KEY, kept('https://shop.example/p/1', NOW, '3.10'));
+    const next = await launch({ appVersion: '3.9.5', reply: tooOld, storage, now: NOW + 1000 });
+    expect(next.events).toEqual([]);
+    expect(storage.data.get(KEY)).toBe(kept('https://shop.example/p/1', NOW, '3.10'));
+  });
+
+  it('expired (24 h) or invalid: cleared, nothing delivered', async () => {
+    for (const value of [kept('https://shop.example/p/1', NOW - UPDATE_LINK_TTL_MS, '3.10'), '{oops', kept('', NOW, '3.10')]) {
+      const storage = store();
+      storage.data.set(KEY, value);
+      const next = await launch({ appVersion: '4', reply: tooOld, storage });
+      expect(next.events).toEqual([]);
+      expect(storage.data.get(KEY)).toBe('');
+    }
+  });
+
+  it('L43-2: after the first sheet, a later gated link calls the hook again and replaces the kept link; a link that needs no update is delivered', async () => {
+    const hook = vi.fn();
+    const reply = vi.fn((_p: string) => resolved({ appUpdate: UPDATE }));
+    const { events, open, storage } = await launch({ appVersion: '3.9', hook, reply });
+    open(LINK);
+    await settle();
+    reply.mockImplementation(() => resolved({ longUrl: 'https://shop.example/p/2', appUpdate: UPDATE }));
+    open(LINK);
+    await settle();
+    expect(hook).toHaveBeenCalledTimes(2);
+    expect(hook.mock.calls[1]![0].url).toBe('https://shop.example/p/2');
+    expect(JSON.parse(storage.data.get(KEY)!).url).toBe('https://shop.example/p/2');
+    reply.mockImplementation(() => resolved({ longUrl: 'https://shop.example/p/3' }));
+    open(LINK);
+    await settle();
+    expect(events.map((e) => e.url)).toEqual(['https://shop.example/p/3']);
+  });
+
+  it('off: setEnabled(false) clears it; waitForConsent pending keeps and delivers nothing', async () => {
+    const storage = store();
+    const a = await launch({ appVersion: '3.9', hook: vi.fn(), reply: tooOld, storage });
+    a.open(LINK);
+    await settle();
+    expect(storage.data.get(KEY)).toBeTruthy();
+    await a.strait.setEnabled(false);
+    expect(storage.data.get(KEY)).toBe('');
+
+    const s2 = store();
+    s2.data.set(KEY, kept('https://shop.example/p/1', NOW, '3.10'));
+    const b = await launch({ appVersion: '3.10', reply: tooOld, storage: s2, waitForConsent: true });
+    expect(b.events).toEqual([]);
+    expect(s2.data.get(KEY)).toBe(kept('https://shop.example/p/1', NOW, '3.10'));
+
+    const s3 = store();
+    const c = await launch({ appVersion: '3.9', hook: vi.fn(), reply: tooOld, storage: s3, waitForConsent: true });
+    c.open(LINK);
+    await settle();
+    expect(s3.data.get(KEY)).toBeUndefined();
   });
 });

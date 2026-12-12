@@ -660,6 +660,33 @@ export function updateRequired(appUpdate: unknown, os: string, appVersion: unkno
   return { appVersion: app!, ...min!, ...(url ? { url } : {}) };
 }
 
+/** F43-1 (contract B30): a link withheld by the update gate is kept this long (`strait.pendingUpdateLink`). */
+export const UPDATE_LINK_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The kept link to deliver on this start, or null. `stored` = `{"url","at","minVersion"}` as saved by the gate: due
+ * when it parses, `url` is a non-empty string, `at` is a finite number, `0 <= now - at < UPDATE_LINK_TTL_MS`, and
+ * `appVersion` is at least `minVersion` by the gate's own compare (`compareAppVersions`).
+ */
+export function pendingUpdateLinkDue(stored: string | null | undefined, appVersion: unknown, now: number): string | null {
+  const v = keptUpdateLink(stored, now);
+  const cmp = v ? compareAppVersions(cleanVersion(appVersion), v.minVersion) : null;
+  return v && cmp !== null && cmp >= 0 ? v.url : null;
+}
+
+/** The kept link when it is valid and inside its day (still too old or not); else null (clear it). */
+export function keptUpdateLink(stored: string | null | undefined, now: number): { url: string; minVersion: unknown } | null {
+  let v: any;
+  try {
+    v = JSON.parse(stored ?? '');
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== 'object' || typeof v.url !== 'string' || v.url === '' || typeof v.at !== 'number' || !Number.isFinite(v.at)) return null;
+  const age = now - v.at;
+  return age >= 0 && age < UPDATE_LINK_TTL_MS ? { url: v.url, minVersion: v.minVersion } : null;
+}
+
 /** The words of the default update sheet (book frame J15). */
 export function updateSheetWords(os: string, appName?: string): { title: string; message: string; update: string; notNow: string } {
   const name = appName?.trim();

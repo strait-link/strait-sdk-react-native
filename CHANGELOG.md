@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- J15: Strait keeps the link for a day (contract B30, shared-spec ADR 0014; R1 F43-1). A link the update gate holds
+  back is saved on the device as `strait.pendingUpdateLink` (the newest one wins). The next `start()` after the update,
+  within 24 hours, hands it to `onLink` once, reported as a direct link open. Expired links are dropped; a still too old
+  app keeps it. Nothing is saved while off or waiting for consent; `setEnabled(false)` deletes it. `onUpdateRequired`
+  now runs for every held-back link, not only the first in a launch (L43-2); the built-in sheet stays once per launch.
+  New exports in `core`: `pendingUpdateLinkDue`, `UPDATE_LINK_TTL_MS`. Conformance vectors v19.
 - J15 (engine ADR 0240): when a link answer (`/v1/resolve`, `/v1/lookup`, `/v1/match`, `/v1/referrer`) carries
   `appUpdate.<ios|android>.minVersion` and the app's `appVersion` is older, the link is not handed to `onLink`; the
   update prompt runs instead, at most once per launch: `onUpdateRequired(info)` when set, else the new
