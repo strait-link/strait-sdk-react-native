@@ -6,6 +6,13 @@
   Strait is off as after `setEnabled(false)` (nothing reported or queued, no tap id kept, `isEnabled()` false), and unreadable storage
   also counts as off. `setEnabled(true)` stores the yes and runs the skipped first-launch check; `setEnabled(false)`
   stores the no. A stored answer always wins over the option. Without the option nothing changes.
+- "Came back" notes (contract B28, shared-spec ADR 0012): the SDK keeps the tap id of the link that brought the
+  install (`strait.installTap`, written once by the install's first open) and sends at most three notes per install,
+  ever: on day 1, 7 and 30 after the install, the first time the app starts or comes to the front that day
+  (`POST /v1/open {kind: "return", day, clickId, openId: "r<day>-<tap id>"}`, saved and retried like an open report).
+  No new identifier. Nothing while switched off; `setEnabled(false)` also deletes the install tap. Never on the web.
+  Feeds the dashboard's Came back D1 / D7 / D30 columns. Conformance vectors v17 (`returnNote`).
+  **Not released yet:** waits for the privacy wording OK.
 
 ## 0.11.8 (10 Dec 2026)
 
