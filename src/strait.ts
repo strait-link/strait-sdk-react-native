@@ -234,6 +234,12 @@ export interface CreateStraitConfig {
    * without it the SDK skips the clipboard step.
    */
   clipboard?: ClipboardAccess;
+  /**
+   * Ask first (DPDP / GDPR): until the app calls `setEnabled`, the SDK is off (sends nothing, keeps no
+   * queue or tap id, `isEnabled()` is false), and an unreadable `storage` also counts as off. The stored
+   * answer always wins. Default false: on until `setEnabled(false)`.
+   */
+  waitForConsent?: boolean;
   /** Tests / custom platforms. */
   runtime?: StraitRuntime;
   fetch?: typeof fetch;
@@ -373,7 +379,10 @@ export function createStrait(config: CreateStraitConfig): Strait {
   let isFirstLaunch = false;
   /** A direct link arrived in this launch (B6: the first-launch check then stays quiet). */
   let directArrived = false;
-  /** Opt-out switch, read from storage once; unreadable storage = the default (on), like every other read here. */
+  /**
+   * Opt-out switch, read from storage once. No answer stored, or unreadable storage = on (the default, like
+   * every other read here), or off with `waitForConsent` (GAP-9).
+   */
   let enabled: boolean | undefined;
   /** This run's Paste handoff choice from /v1/match (in memory only, never stored); doctor()'s S7.c check reads it. */
   let pasteSeen = false;
@@ -381,8 +390,8 @@ export function createStrait(config: CreateStraitConfig): Strait {
   let userId: ReturnType<typeof userIdField> = null;
   const isEnabled = async (): Promise<boolean> => {
     if (enabled === undefined) {
-      const v = await storage.getItem(ENABLED_KEY).catch(() => null);
-      enabled ??= v !== '0'; // a setEnabled() during the read wins
+      const v = await storage.getItem(ENABLED_KEY).catch(() => null); // unreadable = no answer
+      enabled ??= v == null ? config.waitForConsent !== true : v !== '0'; // a setEnabled() during the read wins
     }
     return enabled;
   };

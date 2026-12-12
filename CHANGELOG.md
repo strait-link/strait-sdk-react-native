@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `waitForConsent: true` in `createStrait` (ADR 0002 amendment, 12 Dec 2026): until the app calls `setEnabled`,
+  Strait is off as after `setEnabled(false)` (nothing reported or queued, no tap id kept, `isEnabled()` false), and unreadable storage
+  also counts as off. `setEnabled(true)` stores the yes and runs the skipped first-launch check; `setEnabled(false)`
+  stores the no. A stored answer always wins over the option. Without the option nothing changes.
+
 ## 0.11.8 (10 Dec 2026)
 
 - SDK-25: `fromRNClipboard(Clipboard)` for `@react-native-clipboard/clipboard`. Its `hasWebURL` is iOS's

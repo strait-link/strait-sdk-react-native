@@ -73,3 +73,19 @@ detect and the read (the read is what prompts). Found in the Unity port's review
 The check then ends with the `/v1/match` answer (`no_match`) and is marked done: that request left while the SDK
 was on and the engine already counted the install, so switching back on does not send a second match for the
 same install (the paste step is not retried for it).
+
+## Amendment 12 Dec 2026: waitForConsent
+Problem: with only an opt-out, an app that must ask first has to call `setEnabled(false)` before `start()` on
+every first launch, and one missed call sends the install match before the person answered (DPDP / GDPR,
+ledger GAP-9). Decision: a `createStrait` option `waitForConsent` (default false), same name and rule in every
+Strait SDK.
+- It only matters while no answer is stored (`strait.enabled` absent): the SDK then behaves exactly as off
+  (nothing sent, queued or remembered; `isEnabled()` false; the first-launch check stays due). With the option,
+  unreadable storage also counts as off (the safe side; without it, unreadable stays on as before).
+- A stored answer always wins: `'1'` on, `'0'` off. `setEnabled(true)` stores `'1'` and runs the skipped
+  first-launch check, `setEnabled(false)` stores `'0'`.
+- As while off, a Strait short link opened before the answer routes through the record-nothing `/v1/lookup`
+  (Update 5 Nov 2026 above); no other call is made.
+- The legacy `resolveDeferredLink` is unchanged (it has no start options; a stored `'0'` already stops it).
+- Option absent or false: exactly the earlier behaviour (tested).
+Security lens: fails safe. No new data, no wire change, no new dependency.
