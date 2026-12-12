@@ -13,6 +13,12 @@
   No new identifier. Nothing while switched off; `setEnabled(false)` also deletes the install tap. Never on the web.
   Feeds the dashboard's Came back D1 / D7 / D30 columns. Conformance vectors v17 (`returnNote`).
   **Not released yet:** waits for the privacy wording OK.
+- `strait.screenShown(name)` (contract B29, shared-spec ADR 0013): call it on the screen your router opened for a
+  link, within 30 s of the open. The SDK sends one note per link open (`POST /v1/open {kind: "screen", screen,
+  openId}` of the last direct or matched deferred open, kept in memory only), saved and retried like an open
+  report. Names: 1 to 64 of letters, digits and `_ . : / -`; anything else sends nothing. Nothing while switched
+  off or waiting for consent. Engines without it answer 400, which ends the note. Conformance vectors v18
+  (`screenNote`).
 
 ## 0.11.8 (10 Dec 2026)
 

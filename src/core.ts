@@ -280,6 +280,23 @@ export function returnNote(stored: string | null | undefined, now: number): { da
   return { day, clickId: id, openId: `r${day}-${id}` };
 }
 
+/** B29: how long after a link open the app can confirm the screen it opened. */
+export const SCREEN_WINDOW_MS = 30_000;
+const SCREEN_NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
+
+/**
+ * The screen note for the last link open (contract B29), or null: `name` matches the strict
+ * pattern exactly (no trimming), `last` has a non-empty `openId` and a finite `at`, and
+ * `now` is 0 to SCREEN_WINDOW_MS after it.
+ */
+export function screenNote(name: string, last: { openId: string; at: number } | null | undefined, now: number): { openId: string; screen: string } | null {
+  if (typeof name !== 'string' || !SCREEN_NAME.test(name) || !last) return null;
+  const { openId, at } = last as { openId?: unknown; at?: unknown };
+  if (typeof openId !== 'string' || openId === '' || typeof at !== 'number' || !Number.isFinite(at)) return null;
+  const age = now - at;
+  return age >= 0 && age <= SCREEN_WINDOW_MS ? { openId, screen: name } : null;
+}
+
 /**
  * True when the remembered tap (`stored`, see `rememberTap`) is set but can no
  * longer be used: unreadable, malformed, or opened more than

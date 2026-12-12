@@ -1,5 +1,5 @@
 {
-  "version": 17,
+  "version": 18,
   "generatedFrom": "sdk-react-native/src/core.ts",
   "constants": {
     "RESUME_WINDOW_MS": 2000,
@@ -14,7 +14,8 @@
       7,
       30
     ],
-    "DAY_MS": 86400000
+    "DAY_MS": 86400000,
+    "SCREEN_WINDOW_MS": 30000
   },
   "screenWidth": [
     {
@@ -3338,6 +3339,222 @@
       "name": "missing",
       "stored": null,
       "now": 1800086400000,
+      "expected": null
+    }
+  ],
+  "screenNote": [
+    {
+      "name": "plain name inside the window",
+      "screen": "ProductScreen",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000001200,
+      "expected": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "screen": "ProductScreen"
+      }
+    },
+    {
+      "name": "same millisecond as the open",
+      "screen": "ProductScreen",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000000,
+      "expected": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "screen": "ProductScreen"
+      }
+    },
+    {
+      "name": "last millisecond of the window",
+      "screen": "ProductScreen",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000030000,
+      "expected": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "screen": "ProductScreen"
+      }
+    },
+    {
+      "name": "one ms past the window: nothing",
+      "screen": "ProductScreen",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000030001,
+      "expected": null
+    },
+    {
+      "name": "clock moved back (before the open): nothing",
+      "screen": "ProductScreen",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1799999999999,
+      "expected": null
+    },
+    {
+      "name": "every allowed punctuation",
+      "screen": "shop/p:slug_v2.detail-x",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "screen": "shop/p:slug_v2.detail-x"
+      }
+    },
+    {
+      "name": "64 characters",
+      "screen": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "screen": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+      }
+    },
+    {
+      "name": "65 characters: nothing",
+      "screen": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "empty name: nothing",
+      "screen": "",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "space inside: nothing",
+      "screen": "Product Screen",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "leading space is not trimmed: nothing",
+      "screen": " ProductScreen",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "an email: nothing",
+      "screen": "a@b.co",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "non-Latin letters: nothing",
+      "screen": "दुकान",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "emoji: nothing",
+      "screen": "Shop👟",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "case is kept",
+      "screen": "HomeTab",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "screen": "HomeTab"
+      }
+    },
+    {
+      "name": "no last open: nothing",
+      "screen": "ProductScreen",
+      "last": null,
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "empty openId: nothing",
+      "screen": "ProductScreen",
+      "last": {
+        "openId": "",
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "openId not a string: nothing",
+      "screen": "ProductScreen",
+      "last": {
+        "openId": 42,
+        "at": 1800000000000
+      },
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "at missing: nothing",
+      "screen": "ProductScreen",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+      },
+      "now": 1800000000001,
+      "expected": null
+    },
+    {
+      "name": "at as a string: nothing",
+      "screen": "ProductScreen",
+      "last": {
+        "openId": "o-1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+        "at": "1800000000000"
+      },
+      "now": 1800000000001,
       "expected": null
     }
   ]
