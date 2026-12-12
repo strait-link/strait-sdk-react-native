@@ -292,6 +292,27 @@ from the screen's shorter side (600 dp or more = tablet). iPad Safari sends a Ma
 user agent, so this is the only way Strait can count iPad opens. A custom
 `runtime` can supply `deviceClass()` itself (`deviceClassForSize` is exported).
 
+### Confirm the screen a link opened
+
+Strait can see that your app received a link, but not which screen your router then showed. Tell it, on the
+screen you opened for the link, within 30 seconds of the open:
+
+```ts
+strait.onLink((e) => {
+  if (e.path?.startsWith('/p/')) navigation.navigate('ProductScreen', { slug: e.path.slice(3) });
+});
+
+// in ProductScreen
+useEffect(() => { void strait.screenShown('ProductScreen'); }, []);
+```
+
+The SDK attaches the name to the last link open it reported (a direct link or a matched install) and sends it
+once (contract B29): a second call for the same open, a call more than 30 s later, or a call with no link open
+sends nothing. A name is 1 to 64 characters of letters, digits and `_ . : / -` (no spaces, nothing else, not
+trimmed); any other name sends nothing. Offline or busy, it is saved and retried like an open report. Nothing
+while Strait is switched off or waiting for consent. Never throws. The dashboard then shows the open reached
+that screen, not only the app.
+
 ### Conversion events (revenue on the exact tap)
 
 ```ts
