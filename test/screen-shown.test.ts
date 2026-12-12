@@ -208,3 +208,171 @@ describe('screenShown (client)', () => {
     expect(b.s.data.get('strait.pendingOpens') ?? '[]').not.toContain('screen');
   });
 });
+
+describe('screenShown: never ahead of its open (B29 R1)', () => {
+  const opens = (e: ReturnType<typeof engine>) => e.sent.filter((x) => x.path === '/v1/open').map((x) => [x.body.openId, x.body.kind]);
+  const queueOf = (s: ReturnType<typeof store>) =>
+    JSON.parse(s.data.get('strait.pendingOpens') ?? '[]').map((q: { openId: string; kind: string }) => [q.openId, q.kind]);
+  const offlineOpen = async (reply: (path: string, body: Record<string, unknown>) => { status: number; json: object } | 'offline') => {
+    const now = { t: T };
+    let mode: 'offline' | 'live' = 'offline';
+    const e = engine((path, body) => (mode === 'offline' && path === '/v1/open' ? 'offline' : reply(path, body)));
+    const c = make(e, runtime(now, DIRECT));
+    await c.strait.start();
+    await settle();
+    return { ...c, e, now, live: () => void (mode = 'live') };
+  };
+
+  it('(a) the open queued offline: no screen request, the note is queued behind the open', async () => {
+    const { strait, e, s, events } = await offlineOpen(ok);
+    await strait.screenShown('ProductScreen');
+    await settle();
+    expect(screens(e)).toEqual([]);
+    expect(queueOf(s)).toEqual([[events[0]!.id, 'direct'], [events[0]!.id, 'screen']]);
+  });
+
+  it('(b) the engine back: the open goes before the note, both leave the queue', async () => {
+    const { strait, e, s, events, live } = await offlineOpen(ok);
+    await strait.screenShown('ProductScreen');
+    await settle();
+    const before = e.sent.length;
+    live();
+    await strait.flushOpenReports();
+    const id = events[0]!.id;
+    expect(e.sent.slice(before).map((x) => [x.body.openId, x.body.kind])).toEqual([[id, 'direct'], [id, 'screen']]);
+    expect(queueOf(s)).toEqual([]);
+  });
+
+  it('(c) the open fails again (5xx), the note would succeed: the note is not sent and stays', async () => {
+    const { strait, e, s, events, live } = await offlineOpen((path, body) => (path === '/v1/open' && body.kind !== 'screen' ? { status: 503, json: {} } : ok(path)));
+    await strait.screenShown('ProductScreen');
+    await settle();
+    live();
+    await strait.flushOpenReports();
+    expect(screens(e)).toEqual([]);
+    expect(queueOf(s)).toEqual([[events[0]!.id, 'direct'], [events[0]!.id, 'screen']]);
+  });
+
+  it('(c) a note saved ahead of its open waits for it, even when it comes first in the queue', async () => {
+    const now = { t: T };
+    const s = store();
+    const note = { type: 'screen', openId: 'o-1', kind: 'screen', screen: 'ProductScreen', platform: 'android', at: T };
+    const open = { openId: 'o-1', kind: 'direct', route: 'app_link', appState: 'cold', platform: 'android', matched: true, firstLaunch: false, at: T };
+    s.data.set('strait.pendingOpens', JSON.stringify([note, open]));
+    let openUp = false;
+    const e = engine((path, body) => (path === '/v1/open' && body.kind !== 'screen' && !openUp ? { status: 503, json: {} } : ok(path)));
+    const { strait } = make(e, runtime(now), s);
+    await strait.flushOpenReports();
+    expect(screens(e)).toEqual([]);
+    expect(queueOf(s)).toEqual([['o-1', 'screen'], ['o-1', 'direct']]);
+
+    // The open gets through: it leaves, the note stays one more round, then goes.
+    openUp = true;
+    const ok2 = engine(ok);
+    const b = make(ok2, runtime(now), s);
+    await b.strait.flushOpenReports();
+    expect(opens(ok2)).toEqual([['o-1', 'direct']]);
+    expect(queueOf(s)).toEqual([['o-1', 'screen']]);
+    await b.strait.flushOpenReports();
+    expect(opens(ok2)).toEqual([['o-1', 'direct'], ['o-1', 'screen']]);
+    expect(queueOf(s)).toEqual([]);
+  });
+
+  it('(d) the open sent fine (not queued): the note goes at once', async () => {
+    const now = { t: T };
+    const e = engine(ok);
+    const { strait, events, s } = make(e, runtime(now, DIRECT));
+    await strait.start();
+    await settle();
+    await strait.screenShown('ProductScreen');
+    expect(opens(e)).toEqual([[events[0]!.id, 'direct'], [events[0]!.id, 'screen']]);
+    expect(queueOf(s)).toEqual([]);
+  });
+
+  it('(e) off or waiting for consent with an open queued: nothing sent, nothing added', async () => {
+    const { strait, e, s, events } = await offlineOpen(ok);
+    await strait.setEnabled(false);
+    await strait.screenShown('ProductScreen');
+    await settle();
+    expect(screens(e)).toEqual([]);
+    expect(queueOf(s)).toEqual([]);
+
+    const now = { t: T };
+    const pending = engine(ok);
+    const p = make(pending, runtime(now, DIRECT), store(), { waitForConsent: true });
+    await p.strait.start();
+    await settle();
+    await p.strait.screenShown('ProductScreen');
+    expect(screens(pending)).toEqual([]);
+    expect(queueOf(p.s)).toEqual([]);
+    expect(events).toHaveLength(1);
+  });
+});
+
+describe('screenShown: an open still being sent counts as pending (B29 R1, ADR 0013)', () => {
+  const queueOf = (s: ReturnType<typeof store>) =>
+    JSON.parse(s.data.get('strait.pendingOpens') ?? '[]').map((q: { openId: string; kind: string }) => [q.openId, q.kind]);
+  /** The engine holds its answer to the first open report until release(status). */
+  const heldOpen = async (url = DIRECT) => {
+    const now = { t: T };
+    let release!: (status: number) => void;
+    const held = new Promise<number>((r) => (release = r));
+    let first = true;
+    const sent: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const fetch = (async (u: string, init?: { body?: string }) => {
+      const path = new URL(u).pathname;
+      const body = init?.body ? JSON.parse(init.body) : {};
+      sent.push({ path, body });
+      const isOpen = (path === '/v1/open' && body.kind !== 'screen') || path === '/v1/resolve';
+      const status = isOpen && first ? ((first = false), await held) : path === '/v1/resolve' ? 200 : 202;
+      const json = path === '/v1/resolve' ? { matched: true, recorded: true, longUrl: 'https://shop.example/p/1', clickId: CLICK } : { ok: true };
+      return { ok: status < 300, status, json: async () => json, headers: { get: () => null } } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const c = make({ fetch, sent }, runtime(now, url));
+    void c.strait.start(); // a short link: start() itself waits for the held resolve
+    await settle();
+    return { ...c, e: { fetch, sent }, release };
+  };
+
+  it('(a) open in flight: no note yet; the open answered 2xx: the note goes right after it', async () => {
+    const { strait, e, s, events, release } = await heldOpen();
+    const done = strait.screenShown('ProductScreen');
+    await settle();
+    expect(screens(e)).toEqual([]);
+    release(202);
+    await done;
+    const id = events[0]!.id;
+    expect(e.sent.filter((x) => x.path === '/v1/open').map((x) => [x.body.openId, x.body.kind])).toEqual([[id, 'direct'], [id, 'screen']]);
+    expect(queueOf(s)).toEqual([]);
+  });
+
+  it('(a) a short link: the note waits for the resolve (the open report) to be answered', async () => {
+    const { strait, e, release } = await heldOpen('https://acme.strait.link/sale');
+    const done = strait.screenShown('Sale');
+    await settle();
+    expect(screens(e)).toEqual([]);
+    release(200);
+    await done;
+    expect(screens(e)).toHaveLength(1);
+  });
+
+  it('(b) the open in flight then fails (5xx): the note is not sent, the queue holds open then note', async () => {
+    const { strait, e, s, events, release } = await heldOpen();
+    const done = strait.screenShown('ProductScreen');
+    await settle();
+    release(503);
+    await done;
+    expect(screens(e)).toEqual([]);
+    expect(queueOf(s)).toEqual([[events[0]!.id, 'direct'], [events[0]!.id, 'screen']]);
+  });
+
+  it('(c) the open in flight answered 4xx (done): the note goes', async () => {
+    const { strait, e, s, release } = await heldOpen();
+    const done = strait.screenShown('ProductScreen');
+    await settle();
+    release(400);
+    await done;
+    expect(screens(e)).toHaveLength(1);
+    expect(queueOf(s)).toEqual([]);
+  });
+});
