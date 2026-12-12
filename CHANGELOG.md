@@ -12,6 +12,8 @@
   report. Names: 1 to 64 of letters, digits and `_ . : / -`; anything else sends nothing. Nothing while switched
   off or waiting for consent. Engines without it answer 400, which ends the note. Conformance vectors v18
   (`screenNote`; `returnNote` (B28) is not in this release).
+  - The note waits behind its open when that open is still queued offline: it is queued after it and sent only
+    once the open has left the queue (the engine drops a note that arrives before its open; R1).
 
 ## 0.11.8 (10 Dec 2026)
 

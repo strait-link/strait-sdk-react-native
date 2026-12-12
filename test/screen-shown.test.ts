@@ -208,3 +208,103 @@ describe('screenShown (client)', () => {
     expect(b.s.data.get('strait.pendingOpens') ?? '[]').not.toContain('screen');
   });
 });
+
+describe('screenShown: never ahead of its open (B29 R1)', () => {
+  const opens = (e: ReturnType<typeof engine>) => e.sent.filter((x) => x.path === '/v1/open').map((x) => [x.body.openId, x.body.kind]);
+  const queueOf = (s: ReturnType<typeof store>) =>
+    JSON.parse(s.data.get('strait.pendingOpens') ?? '[]').map((q: { openId: string; kind: string }) => [q.openId, q.kind]);
+  const offlineOpen = async (reply: (path: string, body: Record<string, unknown>) => { status: number; json: object } | 'offline') => {
+    const now = { t: T };
+    let mode: 'offline' | 'live' = 'offline';
+    const e = engine((path, body) => (mode === 'offline' && path === '/v1/open' ? 'offline' : reply(path, body)));
+    const c = make(e, runtime(now, DIRECT));
+    await c.strait.start();
+    await settle();
+    return { ...c, e, now, live: () => void (mode = 'live') };
+  };
+
+  it('(a) the open queued offline: no screen request, the note is queued behind the open', async () => {
+    const { strait, e, s, events } = await offlineOpen(ok);
+    await strait.screenShown('ProductScreen');
+    await settle();
+    expect(screens(e)).toEqual([]);
+    expect(queueOf(s)).toEqual([[events[0]!.id, 'direct'], [events[0]!.id, 'screen']]);
+  });
+
+  it('(b) the engine back: the open goes before the note, both leave the queue', async () => {
+    const { strait, e, s, events, live } = await offlineOpen(ok);
+    await strait.screenShown('ProductScreen');
+    await settle();
+    const before = e.sent.length;
+    live();
+    await strait.flushOpenReports();
+    const id = events[0]!.id;
+    expect(e.sent.slice(before).map((x) => [x.body.openId, x.body.kind])).toEqual([[id, 'direct'], [id, 'screen']]);
+    expect(queueOf(s)).toEqual([]);
+  });
+
+  it('(c) the open fails again (5xx), the note would succeed: the note is not sent and stays', async () => {
+    const { strait, e, s, events, live } = await offlineOpen((path, body) => (path === '/v1/open' && body.kind !== 'screen' ? { status: 503, json: {} } : ok(path)));
+    await strait.screenShown('ProductScreen');
+    await settle();
+    live();
+    await strait.flushOpenReports();
+    expect(screens(e)).toEqual([]);
+    expect(queueOf(s)).toEqual([[events[0]!.id, 'direct'], [events[0]!.id, 'screen']]);
+  });
+
+  it('(c) a note saved ahead of its open waits for it, even when it comes first in the queue', async () => {
+    const now = { t: T };
+    const s = store();
+    const note = { type: 'screen', openId: 'o-1', kind: 'screen', screen: 'ProductScreen', platform: 'android', at: T };
+    const open = { openId: 'o-1', kind: 'direct', route: 'app_link', appState: 'cold', platform: 'android', matched: true, firstLaunch: false, at: T };
+    s.data.set('strait.pendingOpens', JSON.stringify([note, open]));
+    let openUp = false;
+    const e = engine((path, body) => (path === '/v1/open' && body.kind !== 'screen' && !openUp ? { status: 503, json: {} } : ok(path)));
+    const { strait } = make(e, runtime(now), s);
+    await strait.flushOpenReports();
+    expect(screens(e)).toEqual([]);
+    expect(queueOf(s)).toEqual([['o-1', 'screen'], ['o-1', 'direct']]);
+
+    // The open gets through: it leaves, the note stays one more round, then goes.
+    openUp = true;
+    const ok2 = engine(ok);
+    const b = make(ok2, runtime(now), s);
+    await b.strait.flushOpenReports();
+    expect(opens(ok2)).toEqual([['o-1', 'direct']]);
+    expect(queueOf(s)).toEqual([['o-1', 'screen']]);
+    await b.strait.flushOpenReports();
+    expect(opens(ok2)).toEqual([['o-1', 'direct'], ['o-1', 'screen']]);
+    expect(queueOf(s)).toEqual([]);
+  });
+
+  it('(d) the open sent fine (not queued): the note goes at once', async () => {
+    const now = { t: T };
+    const e = engine(ok);
+    const { strait, events, s } = make(e, runtime(now, DIRECT));
+    await strait.start();
+    await settle();
+    await strait.screenShown('ProductScreen');
+    expect(opens(e)).toEqual([[events[0]!.id, 'direct'], [events[0]!.id, 'screen']]);
+    expect(queueOf(s)).toEqual([]);
+  });
+
+  it('(e) off or waiting for consent with an open queued: nothing sent, nothing added', async () => {
+    const { strait, e, s, events } = await offlineOpen(ok);
+    await strait.setEnabled(false);
+    await strait.screenShown('ProductScreen');
+    await settle();
+    expect(screens(e)).toEqual([]);
+    expect(queueOf(s)).toEqual([]);
+
+    const now = { t: T };
+    const pending = engine(ok);
+    const p = make(pending, runtime(now, DIRECT), store(), { waitForConsent: true });
+    await p.strait.start();
+    await settle();
+    await p.strait.screenShown('ProductScreen');
+    expect(screens(pending)).toEqual([]);
+    expect(queueOf(p.s)).toEqual([]);
+    expect(events).toHaveLength(1);
+  });
+});
