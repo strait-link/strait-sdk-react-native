@@ -308,3 +308,71 @@ describe('screenShown: never ahead of its open (B29 R1)', () => {
     expect(events).toHaveLength(1);
   });
 });
+
+describe('screenShown: an open still being sent counts as pending (B29 R1, ADR 0013)', () => {
+  const queueOf = (s: ReturnType<typeof store>) =>
+    JSON.parse(s.data.get('strait.pendingOpens') ?? '[]').map((q: { openId: string; kind: string }) => [q.openId, q.kind]);
+  /** The engine holds its answer to the first open report until release(status). */
+  const heldOpen = async (url = DIRECT) => {
+    const now = { t: T };
+    let release!: (status: number) => void;
+    const held = new Promise<number>((r) => (release = r));
+    let first = true;
+    const sent: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const fetch = (async (u: string, init?: { body?: string }) => {
+      const path = new URL(u).pathname;
+      const body = init?.body ? JSON.parse(init.body) : {};
+      sent.push({ path, body });
+      const isOpen = (path === '/v1/open' && body.kind !== 'screen') || path === '/v1/resolve';
+      const status = isOpen && first ? ((first = false), await held) : path === '/v1/resolve' ? 200 : 202;
+      const json = path === '/v1/resolve' ? { matched: true, recorded: true, longUrl: 'https://shop.example/p/1', clickId: CLICK } : { ok: true };
+      return { ok: status < 300, status, json: async () => json, headers: { get: () => null } } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const c = make({ fetch, sent }, runtime(now, url));
+    void c.strait.start(); // a short link: start() itself waits for the held resolve
+    await settle();
+    return { ...c, e: { fetch, sent }, release };
+  };
+
+  it('(a) open in flight: no note yet; the open answered 2xx: the note goes right after it', async () => {
+    const { strait, e, s, events, release } = await heldOpen();
+    const done = strait.screenShown('ProductScreen');
+    await settle();
+    expect(screens(e)).toEqual([]);
+    release(202);
+    await done;
+    const id = events[0]!.id;
+    expect(e.sent.filter((x) => x.path === '/v1/open').map((x) => [x.body.openId, x.body.kind])).toEqual([[id, 'direct'], [id, 'screen']]);
+    expect(queueOf(s)).toEqual([]);
+  });
+
+  it('(a) a short link: the note waits for the resolve (the open report) to be answered', async () => {
+    const { strait, e, release } = await heldOpen('https://acme.strait.link/sale');
+    const done = strait.screenShown('Sale');
+    await settle();
+    expect(screens(e)).toEqual([]);
+    release(200);
+    await done;
+    expect(screens(e)).toHaveLength(1);
+  });
+
+  it('(b) the open in flight then fails (5xx): the note is not sent, the queue holds open then note', async () => {
+    const { strait, e, s, events, release } = await heldOpen();
+    const done = strait.screenShown('ProductScreen');
+    await settle();
+    release(503);
+    await done;
+    expect(screens(e)).toEqual([]);
+    expect(queueOf(s)).toEqual([[events[0]!.id, 'direct'], [events[0]!.id, 'screen']]);
+  });
+
+  it('(c) the open in flight answered 4xx (done): the note goes', async () => {
+    const { strait, e, s, release } = await heldOpen();
+    const done = strait.screenShown('ProductScreen');
+    await settle();
+    release(400);
+    await done;
+    expect(screens(e)).toHaveLength(1);
+    expect(queueOf(s)).toEqual([]);
+  });
+});
