@@ -6,6 +6,16 @@
   Strait is off as after `setEnabled(false)` (nothing reported or queued, no tap id kept, `isEnabled()` false), and unreadable storage
   also counts as off. `setEnabled(true)` stores the yes and runs the skipped first-launch check; `setEnabled(false)`
   stores the no. A stored answer always wins over the option. Without the option nothing changes.
+- `strait.screenShown(name)` (contract B29, shared-spec ADR 0013): call it on the screen your router opened for a
+  link, within 30 s of the open. The SDK sends one note per link open (`POST /v1/open {kind: "screen", screen,
+  openId}` of the last direct or matched deferred open, kept in memory only), saved and retried like an open
+  report. Names: 1 to 64 of letters, digits and `_ . : / -`; anything else sends nothing. Nothing while switched
+  off or waiting for consent. Engines without it answer 400, which ends the note. Conformance vectors v18
+  (`screenNote`; `returnNote` (B28) is not in this release).
+  - The note waits behind its open when that open is still queued offline: it is queued after it and sent only
+    once the open has left the queue (the engine drops a note that arrives before its open; R1).
+  - It also waits while its open is still being sent: it goes right after the open's 2xx or 4xx answer, and is
+    queued behind the open when that send fails (R1, shared-spec b9ba8a2).
 
 ## 0.11.8 (10 Dec 2026)
 

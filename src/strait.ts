@@ -11,6 +11,7 @@ import {
   eventClickId,
   firstLaunchState,
   newEventId,
+  screenNote,
   reportUrl,
   staleTap,
   newOpenId,
@@ -284,6 +285,12 @@ export interface Strait {
   /** Send saved open reports now (also happens on start and on resume). */
   flushOpenReports(): Promise<void>;
   /**
+   * Contract B29: call it on the screen your router opened for a link, within 30 s of the open, e.g.
+   * `strait.screenShown('ProductScreen')`. One note per link open (the first call wins); a name is 1-64
+   * of letters, digits and `_ . : / -`, anything else sends nothing. Nothing while switched off. Never throws.
+   */
+  screenShown(name: string): Promise<void>;
+  /**
    * Setup check for debug builds (contract B23): the key, the endpoint, and whether your link
    * domain's assetlinks.json (Android) / apple-app-site-association (iOS) lists this app (Android:
    * also this build's signing certificate). React Native can't read the package or bundle ID
@@ -339,6 +346,18 @@ interface QueuedEvent {
 }
 
 /** One app open as reported to POST /v1/open (contract B14). */
+/** B29: the screen the app showed for a link open, saved like an open report. */
+interface ScreenReport {
+  type: 'screen';
+  openId: string;
+  kind: 'screen';
+  screen: string;
+  platform: string;
+  at: number;
+  appVersion?: string;
+  sdkVersion?: string;
+}
+
 interface OpenReport {
   openId: string;
   kind: 'direct' | 'deferred';
@@ -386,6 +405,8 @@ export function createStrait(config: CreateStraitConfig): Strait {
   let enabled: boolean | undefined;
   /** This run's Paste handoff choice from /v1/match (in memory only, never stored); doctor()'s S7.c check reads it. */
   let pasteSeen = false;
+  /** B29: the last link open reported (direct or deferred), in memory only; a screen note clears it. */
+  let lastLinkOpen: { openId: string; at: number } | null = null;
   /** B27: in memory only, already hashed when it was an email or phone. */
   let userId: ReturnType<typeof userIdField> = null;
   const isEnabled = async (): Promise<boolean> => {
@@ -486,7 +507,9 @@ export function createStrait(config: CreateStraitConfig): Strait {
     queueOp = p.catch(() => undefined);
     return p;
   };
-  type Queued = OpenReport | QueuedEvent;
+  type Queued = OpenReport | ScreenReport | QueuedEvent;
+  /** B29 R1: an open report (not a screen note or an event) for this openId. */
+  const isOpenOf = (q: Queued, openId: string) => !('type' in q) && q.openId === openId;
   const readQueue = async (): Promise<Queued[]> => {
     try {
       const v = JSON.parse((await storage.getItem(QUEUE_KEY)) ?? '[]');
@@ -516,6 +539,9 @@ export function createStrait(config: CreateStraitConfig): Strait {
       if ('type' in report && report.type === 'event') {
         const { type: _t, at: _a, ...event } = report;
         res = await call('POST', '/v1/event', { publishableKey: config.publishableKey, ...event });
+      } else if ('type' in report && report.type === 'screen') {
+        const { type: _t, ...note } = report; // B29: no device class, nothing but the note
+        res = await call('POST', '/v1/open', { publishableKey: config.publishableKey, ...note });
       } else {
         res = await call('POST', '/v1/open', { publishableKey: config.publishableKey, ...report, ...deviceClassOf(r) });
       }
@@ -526,8 +552,15 @@ export function createStrait(config: CreateStraitConfig): Strait {
       return null;
     }
   };
+  /** B29 R1: an open being sent (until answered, or queued on failure); a screen note waits for it. */
+  const inflight = new Map<string, Promise<unknown>>();
+  const track = <T,>(openId: string, p: Promise<T>): Promise<T> => {
+    inflight.set(openId, p);
+    void p.catch(() => undefined).then(() => { if (inflight.get(openId) === p) inflight.delete(openId); });
+    return p;
+  };
   /** Report an open now; keep it for retry if it doesn't get through. */
-  const report = async (rep: OpenReport) => {
+  const report = async (rep: OpenReport | ScreenReport) => {
     const status = await sendReport(rep);
     if (shouldRetryReport(status)) await enqueue(rep);
     else void flush(); // the network works: send anything saved earlier
@@ -539,15 +572,19 @@ export function createStrait(config: CreateStraitConfig): Strait {
       if (r.now() < holdUntil || !(await isEnabled())) return; // C1: the server asked us to wait
       const queue = pruneOpenQueue(await readQueue(), r.now());
       const keep: Queued[] = [];
+      const gone = new Set<Queued>(); // sent or ended (4xx): no longer in the queue
       let stop = false;
       for (const rep of queue) {
         // Once one gets no answer, a 429 or a 5xx, keep the rest for later.
-        if (stop) {
+        // B29 R1: a screen note waits while its open is still in the queue (the engine drops a note ahead of it).
+        const waits = 'type' in rep && rep.type === 'screen' && queue.some((q) => !gone.has(q) && isOpenOf(q, rep.openId));
+        if (stop || waits) {
           keep.push(rep);
           continue;
         }
         stop = shouldRetryReport(await sendReport(rep));
         if (stop) keep.push(rep);
+        else gone.add(rep);
       }
       await writeQueue(keep);
     }).finally(() => {
@@ -591,6 +628,9 @@ export function createStrait(config: CreateStraitConfig): Strait {
       // it recorded it, and anything short of that is retried via /v1/open.
       // B18: only host + path (+ utm_source) leave the device or reach storage.
       const base: OpenReport = { openId: id, kind: 'direct', route: 'app_link', appState, platform, url: reportUrl(raw), matched: false, firstLaunch, at: t0, ...versions };
+      if (!web) lastLinkOpen = { openId: id, at: t0 };
+      let answered!: () => void;
+      void track(id, new Promise<void>((res) => (answered = res)));
       try {
         const { json } = await call('POST', '/v1/resolve', {
           publishableKey: config.publishableKey, url: base.url, platform, openId: id, appState, firstLaunch, at: t0,
@@ -599,7 +639,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
         const matched = json.matched === true;
         const reason = matched ? undefined : json.reason ?? json.error;
         if (matched) noteTap(replyClickId(json.clickId), t0);
-        if (json.recorded !== true) void report({ ...base, matched, reason, linkId: json.linkId });
+        if (json.recorded !== true) void track(id, report({ ...base, matched, reason, linkId: json.linkId }));
         return emit(id, {
           kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched, reason,
           ...destination(matched ? json.longUrl : undefined), linkId: json.linkId,
@@ -608,16 +648,19 @@ export function createStrait(config: CreateStraitConfig): Strait {
       } catch {
         // Switched off while the resolve was out (F4): route the way an opted-out tap does.
         if (!(await isEnabled())) return lookupOnly();
-        void enqueue({ ...base, reason: 'network' });
+        void track(id, enqueue({ ...base, reason: 'network' }));
         return emit(id, { kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched: false, reason: 'network', ms: r.now() - t0, at: t0 });
+      } finally {
+        answered(); // any report or queueing of this open is tracked by now
       }
     }
     if (c.clickId && on) noteTap(c.clickId, t0);
     // Navigation never waits for the report.
-    if (on && (!web || webTap)) void report({
+    if (on && !web) lastLinkOpen = { openId: id, at: t0 };
+    if (on && (!web || webTap)) void track(id, report({
       openId: id, kind: 'direct', route: c.route, appState, platform, url: reportUrl(c.url),
       clickId: c.clickId ?? undefined, matched: true, firstLaunch, at: t0, ...versions,
-    });
+    }));
     return emit(id, {
       kind: 'direct', route: c.route, appState, rawUrl: raw, matched: true,
       url: c.url, path: c.path, params: c.params, ms: r.now() - t0, at: t0,
@@ -645,7 +688,11 @@ export function createStrait(config: CreateStraitConfig): Strait {
     // link is here, since no event may follow it (a loading state would never end).
     const quiet = () => record && directArrived;
     if (!quiet()) announce({ id, kind: 'deferred', appState: 'closed', at: t0 });
-    const done = (e: Omit<LinkEvent, 'id'>): LinkEvent => (quiet() ? { id, ...e } : emit(id, e));
+    const done = (e: Omit<LinkEvent, 'id'>): LinkEvent => {
+      if (quiet()) return { id, ...e };
+      if (record && e.matched) lastLinkOpen = { openId: id, at: t0 }; // B29: the install's own link open
+      return emit(id, e);
+    };
     // No answer, 429 or 5xx = try again next launch (reported as 'network').
     const answered = async (path: string, body: unknown) => {
       const res = await call('POST', path, body);
@@ -919,7 +966,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
     },
     async setEnabled(on) {
       enabled = on;
-      if (!on) userId = null;
+      if (!on) userId = lastLinkOpen = null;
       await storage.setItem(ENABLED_KEY, on ? '1' : '0').catch(() => undefined);
       if (!on) {
         // Opting out also deletes what was saved to send later.
@@ -935,6 +982,30 @@ export function createStrait(config: CreateStraitConfig): Strait {
       void flush();
     },
     isEnabled,
+    async screenShown(name) {
+      try {
+        const r = await rt();
+        if (r.isWeb?.() === true || !(await isEnabled())) return;
+        const now = r.now();
+        const note = screenNote(name, lastLinkOpen, now);
+        if (!note) return;
+        lastLinkOpen = null; // one note per open
+        // R1 (ADR 0013): its open still being sent: wait for the answer (or for it to be queued).
+        for (let p; (p = inflight.get(note.openId)); ) await p.catch(() => undefined);
+        if (!(await isEnabled())) return;
+        const rep: ScreenReport = { type: 'screen', openId: note.openId, kind: 'screen', screen: note.screen, platform: r.platform(), at: now, ...versions };
+        // R1: its open still queued (offline): queue the note behind it instead of sending it ahead.
+        const queued = await serial(async () => {
+          const q = await readQueue();
+          if (!q.some((x) => isOpenOf(x, rep.openId))) return false;
+          if (await isEnabled()) await writeQueue(pruneOpenQueue([...q, rep], now));
+          return true;
+        });
+        if (!queued) await report(rep);
+      } catch {
+        // never throws
+      }
+    },
     setUserId(id) {
       const field = enabled === false ? null : userIdField(id);
       userId = field;
