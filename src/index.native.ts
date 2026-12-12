@@ -4,6 +4,8 @@ import { createStrait as createStraitWith, type Strait, type CreateStraitConfig 
 import { moduleInstallReferrer, nativeRuntime } from './native.js';
 
 export * from './index.js';
+/** The real sheet on a phone (index.js exports a stand-in that draws nothing). */
+export { StraitUpdateSheet } from './update-sheet.js';
 
 export function createStrait(config: CreateStraitConfig): Strait {
   return createStraitWith({

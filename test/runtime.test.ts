@@ -11,10 +11,14 @@ const rn = vi.hoisted(() => ({
   } as Record<string, unknown>,
 }));
 
+// index.native.js also exports <StraitUpdateSheet /> (J15), which imports React.
+vi.mock('react', () => ({ createElement: () => null, useEffect() {}, useState: (v: unknown) => [v, () => {}] }));
+
 // A phone held in landscape on first launch: Dimensions reports 844×390.
 vi.mock('react-native', () => {
   const sub = { remove() {} };
   return {
+    Alert: { alert() {} },
     AppState: { addEventListener: () => sub },
     Dimensions: { get: () => ({ ...rn.screen, scale: 3, fontScale: 1 }) },
     Linking: { getInitialURL: async () => null, addEventListener: () => sub },

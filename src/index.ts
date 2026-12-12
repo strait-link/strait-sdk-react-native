@@ -145,5 +145,6 @@ export {
   type StoreSheetResult,
   type StoreSheetStyle,
 } from './store-sheet.js';
-export { splitUrl, deviceClassForSize, type DeviceClass } from './core.js';
+export { splitUrl, deviceClassForSize, compareAppVersions, updateSheetWords, type DeviceClass, type UpdateRequiredInfo } from './core.js';
+export { reactNativeUpdatePrompt, StraitUpdateSheet, type StraitUpdateSheetProps } from './update-prompt.js';
 export { doctorFindings, type DoctorFinding, type DoctorReport } from './doctor.js';

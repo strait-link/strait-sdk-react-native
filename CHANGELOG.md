@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- J15 (engine ADR 0240): when a link answer (`/v1/resolve`, `/v1/lookup`, `/v1/match`, `/v1/referrer`) carries
+  `appUpdate.<ios|android>.minVersion` and the app's `appVersion` is older, the link is not handed to `onLink`; the
+  update prompt runs instead, at most once per launch: `onUpdateRequired(info)` when set, else the new
+  `<StraitUpdateSheet />` when mounted, else an Alert with the same words. New exports `StraitUpdateSheet`,
+  `compareAppVersions`, `updateSheetWords`, `reactNativeUpdatePrompt`, type `UpdateRequiredInfo`.
 - `waitForConsent: true` in `createStrait` (ADR 0002 amendment, 12 Dec 2026): until the app calls `setEnabled`,
   Strait is off as after `setEnabled(false)` (nothing reported or queued, no tap id kept, `isEnabled()` false), and unreadable storage
   also counts as off. `setEnabled(true)` stores the yes and runs the skipped first-launch check; `setEnabled(false)`
