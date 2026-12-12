@@ -353,6 +353,23 @@ Referrals are a preview and are not switched on yet; grant rewards from your ser
 If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `await strait.setEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device. The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled()` reads it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `matched: false, reason: 'disabled'`. The legacy `resolveDeferredLink` honours the same switch when you pass it the same `storage`: while off it sends nothing (no install) and returns no match. Whether you need consent, and for what, is a question for your own legal advice.
 
+### Ask first (DPDP / GDPR)
+
+Pass `waitForConsent: true` to `createStrait`. Until the person answers, Strait is off, exactly as after
+`setEnabled(false)`: nothing reported or queued, no tap id kept, and `isEnabled()` is false. The first-launch check waits too, so it still finds the
+install's deferred link once they agree. Their answer is kept in `storage` and always wins over the option.
+
+```ts
+const strait = createStrait({ publishableKey: 'st_pub_live_…', endpoint: 'https://acme.strait.link', storage: AsyncStorage, waitForConsent: true });
+await strait.start(); // sends nothing until the person agrees
+
+// in your consent screen:
+await strait.setEnabled(true);  // agreed: stored, the first-launch check runs now
+await strait.setEnabled(false); // refused: stored, nothing is sent
+```
+
+Without the option (or with `false`) nothing changes: Strait is on until `setEnabled(false)`.
+
 ## Check your setup (doctor)
 
 Most "the link opens the browser, not the app" reports are setup: the app isn't listed for your link

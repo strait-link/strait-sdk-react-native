@@ -271,3 +271,91 @@ describe('setEnabled (opt-out)', () => {
     expect(e.calls).toContain('/v1/event');
   });
 });
+
+// GAP-9 (ADR 0002 amendment, 12 Dec 2026): `waitForConsent: true` = off until the app stores an answer.
+describe('waitForConsent (ask first)', () => {
+  const ask = (e: ReturnType<typeof engine>, s: KeyValueStore, rt = runtime()) =>
+    ({ strait: createStrait({ publishableKey: 'st_pub_test_x', endpoint: 'https://acme.strait.link', runtime: rt.runtime, fetch: e.fetch, storage: s, waitForConsent: true }), rt });
+
+  it('no answer stored: zero network calls, no queue, no tap, isEnabled() false, check still due', async () => {
+    const e = engine();
+    const s = store();
+    const { strait, rt } = ask(e, s);
+    await strait.start();
+    rt.open('acme://product/42?strait_click=0f8fad5b-d9cb-469f-a165-70867728950e');
+    expect(await strait.trackEvent('purchase', { value: 5 })).toBe(false);
+    await strait.flushOpenReports();
+    expect(await strait.checkDeferred()).toMatchObject({ matched: false, reason: 'disabled' });
+    await settle();
+    expect(e.calls).toEqual([]);
+    expect(await strait.isEnabled()).toBe(false);
+    expect(await strait.pendingOpenReports()).toBe(0);
+    expect(s.data.get('strait.lastTap') ?? '').toBe('');
+    expect(s.data.has('strait.enabled')).toBe(false); // no answer is invented
+    expect(s.data.get('strait.deferredChecked') ?? '').toBe('');
+  });
+
+  it('setEnabled(true): stores 1, the skipped first-launch check runs and calls go out', async () => {
+    const e = engine();
+    const s = store();
+    const { strait } = ask(e, s);
+    await strait.start();
+    await settle();
+    expect(e.calls).toEqual([]);
+    await strait.setEnabled(true);
+    await settle();
+    expect(s.data.get('strait.enabled')).toBe('1');
+    expect(e.calls).toContain('/v1/match');
+    expect(s.data.get('strait.deferredChecked')).toBe('1');
+    expect(await strait.trackEvent('purchase', { eventId: 'ord_3' })).toBe(true);
+  });
+
+  it('a stored 1 wins over the option', async () => {
+    const e = engine();
+    const s = store();
+    s.data.set('strait.enabled', '1');
+    const { strait } = ask(e, s);
+    expect(await strait.isEnabled()).toBe(true);
+    await strait.start();
+    await settle();
+    expect(e.calls).toContain('/v1/match');
+  });
+
+  it('a stored 0 wins over the option; setEnabled(false) stores 0', async () => {
+    const e = engine();
+    const s = store();
+    await ask(engine(), s).strait.setEnabled(false);
+    expect(s.data.get('strait.enabled')).toBe('0');
+    const { strait } = ask(e, s);
+    await strait.start();
+    await settle();
+    expect(await strait.isEnabled()).toBe(false);
+    expect(e.calls).toEqual([]);
+  });
+
+  it('unreadable storage + option = off', async () => {
+    const e = engine();
+    const s: KeyValueStore = { getItem: async () => { throw new Error('locked'); }, setItem: async () => undefined };
+    const { strait } = ask(e, s);
+    expect(await strait.isEnabled()).toBe(false);
+    await strait.start();
+    expect(await strait.trackEvent('signup')).toBe(false);
+    await settle();
+    expect(e.calls).toEqual([]);
+  });
+
+  it('option absent or false: today\'s behaviour (on, also with unreadable storage)', async () => {
+    for (const waitForConsent of [undefined, false]) {
+      const e = engine();
+      const s = store();
+      const strait = createStrait({ publishableKey: 'st_pub_test_x', endpoint: 'https://acme.strait.link', runtime: runtime().runtime, fetch: e.fetch, storage: s, waitForConsent });
+      expect(await strait.isEnabled()).toBe(true);
+      await strait.start();
+      await settle();
+      expect(e.calls).toContain('/v1/match');
+      expect(s.data.has('strait.enabled')).toBe(false);
+    }
+    const locked: KeyValueStore = { getItem: async () => { throw new Error('locked'); }, setItem: async () => undefined };
+    expect(await make(engine(), locked).strait.isEnabled()).toBe(true);
+  });
+});
