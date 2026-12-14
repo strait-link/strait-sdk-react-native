@@ -271,3 +271,64 @@ describe('setEnabled (opt-out)', () => {
     expect(e.calls).toContain('/v1/event');
   });
 });
+
+// B31 (shared-spec ADR 0015): waitForConsent = off until the app says the person agreed.
+describe('waitForConsent', () => {
+  const makeWaiting = (e: ReturnType<typeof engine>, s: KeyValueStore, rt = runtime()) =>
+    ({ strait: createStrait({ publishableKey: 'st_pub_test_x', endpoint: 'https://acme.strait.link', runtime: rt.runtime, fetch: e.fetch, storage: s, waitForConsent: true }), rt });
+
+  it('no answer yet: sends nothing (no deferred check, no event), links with their own destination still route', async () => {
+    const e = engine();
+    const s = store();
+    const { strait, rt } = makeWaiting(e, s);
+    const links: Array<{ matched: boolean; rawUrl?: string }> = [];
+    strait.onLink((l) => links.push(l));
+    expect(await strait.isEnabled()).toBe(false);
+    await strait.start();
+    rt.open('acme://product/42');
+    expect(await strait.trackEvent('purchase', { eventId: 'ord_1' })).toBe(false);
+    await settle();
+    expect(e.calls).toEqual([]);
+    expect(links).toContainEqual(expect.objectContaining({ matched: true, rawUrl: 'acme://product/42' }));
+    expect(s.data.get('strait.deferredChecked') ?? '').toBe(''); // the check waits for the answer
+  });
+
+  it('setEnabled(true) is the consent: the skipped first-launch check runs, and the answer is kept for the next launch', async () => {
+    const e = engine();
+    const s = store();
+    const { strait } = makeWaiting(e, s);
+    await strait.start();
+    await settle();
+    expect(e.calls).toEqual([]);
+    await strait.setEnabled(true);
+    await settle();
+    expect(e.calls).toContain('/v1/match');
+    expect(s.data.get('strait.enabled')).toBe('1');
+    const next = makeWaiting(engine(), s).strait; // next launch, same storage
+    expect(await next.isEnabled()).toBe(true);
+  });
+
+  it('a refusal is kept too; unreadable storage counts as no answer (off)', async () => {
+    const s = store();
+    await makeWaiting(engine(), s).strait.setEnabled(false);
+    expect(await makeWaiting(engine(), s).strait.isEnabled()).toBe(false);
+    const broken: KeyValueStore = { getItem: async () => { throw new Error('io'); }, setItem: async () => undefined };
+    const e = engine();
+    const { strait } = makeWaiting(e, broken);
+    expect(await strait.isEnabled()).toBe(false);
+    await strait.start();
+    await settle();
+    expect(e.calls).toEqual([]);
+  });
+
+  it('without waitForConsent nothing changes: no answer stored = on', async () => {
+    expect(await make(engine(), store()).strait.isEnabled()).toBe(true);
+  });
+
+  it('resolveDeferredLink honours it: no answer stored = no call, no match', async () => {
+    const e = engine();
+    const r = await resolveDeferredLink({ publishableKey: 'st_pub_test_x', endpoint: 'https://acme.strait.link', fetch: e.fetch, storage: store(), waitForConsent: true, adapter: { platform: () => 'android' } as never });
+    expect(r).toMatchObject({ matched: false });
+    expect(e.calls).toEqual([]);
+  });
+});

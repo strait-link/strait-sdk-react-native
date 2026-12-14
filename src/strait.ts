@@ -237,6 +237,15 @@ export interface CreateStraitConfig {
    * without it the SDK skips the clipboard step.
    */
   clipboard?: ClipboardAccess;
+  /**
+   * Consent first (contract B31, shared-spec ADR 0015): `true` = the SDK starts switched off until the app
+   * calls `setEnabled(true)` after the person agreed (DPDP / GDPR). Until then nothing about the device or
+   * the person is sent: no open reports, events, install matching or clipboard reads (short links still
+   * route through /v1/lookup, which records nothing). The answer is kept in `storage`, so later launches
+   * start with it; `setEnabled(false)` records a refusal or a withdrawal. Default `false` (on until
+   * `setEnabled(false)`, as before).
+   */
+  waitForConsent?: boolean;
   /** Tests / custom platforms. */
   runtime?: StraitRuntime;
   fetch?: typeof fetch;
@@ -303,6 +312,7 @@ export interface Strait {
    * onLink; a short link is looked up through /v1/lookup, which records nothing (no tap, no open,
    * no tap id), so it still routes (`reason: 'disabled'` only if that lookup fails).
    * Back on: sending resumes, and a first-launch check skipped while off runs now.
+   * With `waitForConsent`, `setEnabled(true)` is the consent call (B31).
    */
   setEnabled(enabled: boolean): Promise<void>;
   /** The opt-out switch's current value (see setEnabled). */
@@ -398,14 +408,17 @@ export function createStrait(config: CreateStraitConfig): Strait {
   let isFirstLaunch = false;
   /** A direct link arrived in this launch (B6: the first-launch check then stays quiet). */
   let directArrived = false;
-  /** Opt-out switch, read from storage once; unreadable storage = the default (on), like every other read here. */
+  /**
+   * Opt-out switch, read from storage once. Nothing stored (or unreadable storage) = the default: on, or off
+   * until consent when `waitForConsent` (B31).
+   */
   let enabled: boolean | undefined;
   /** B27: in memory only, already hashed when it was an email or phone. */
   let userId: ReturnType<typeof userIdField> = null;
   const isEnabled = async (): Promise<boolean> => {
     if (enabled === undefined) {
       const v = await storage.getItem(ENABLED_KEY).catch(() => null);
-      enabled ??= v !== '0'; // a setEnabled() during the read wins
+      enabled ??= v == null ? !config.waitForConsent : v !== '0'; // a setEnabled() during the read wins
     }
     return enabled;
   };
