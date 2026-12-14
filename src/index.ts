@@ -147,5 +147,5 @@ export {
   type StoreSheetResult,
   type StoreSheetStyle,
 } from './store-sheet.js';
-export { splitUrl, deviceClassForSize, type DeviceClass } from './core.js';
+export { splitUrl, deviceClassForSize, isUninstallCheck, UNINSTALL_CHECK_KEY, type DeviceClass } from './core.js';
 export { doctorFindings, type DoctorFinding, type DoctorReport } from './doctor.js';

@@ -11,6 +11,9 @@ import {
   eventClickId,
   firstLaunchState,
   installTapValue,
+  installTapClickId,
+  pushTokenDue,
+  pushTokenValue,
   returnNote,
   newEventId,
   reportUrl,
@@ -325,6 +328,14 @@ export interface Strait {
    * out (setEnabled(false) also clears it). Never logged.
    */
   setUserId(id: string | null): void;
+  /**
+   * Uninstall tracking (contract B33, off until your workspace turns it on): pass your app's push token, every
+   * launch and whenever it changes. Android: the FCM registration token (`messaging().getToken()`); iPhone: the
+   * APNs device token in hex (`messaging().getAPNSToken()`, or your native module's). Sent at most once a day or
+   * when it changes, with the install's tap, never while opted out. Strait then sends one silent push a day; check
+   * incoming messages with `isUninstallCheck(data)` and show nothing for it.
+   */
+  setPushToken(token: string): Promise<void>;
   stop(): void;
 }
 
@@ -391,6 +402,7 @@ const TAP_KEY = 'strait.lastTap';
 const INSTALL_TIME_KEY = 'strait.installTime';
 const ENABLED_KEY = 'strait.enabled';
 const INSTALL_TAP_KEY = 'strait.installTap';
+const PUSH_TOKEN_KEY = 'strait.pushToken';
 /** Per request, like the Android SDK's 10 s connect/read timeouts. */
 const HTTP_TIMEOUT_MS = 10_000;
 export function createStrait(config: CreateStraitConfig): Strait {
@@ -463,7 +475,8 @@ export function createStrait(config: CreateStraitConfig): Strait {
     }
   };
   // Every engine call goes through here: while opted out nothing leaves the device, except
-  // `lookupOnly` (/v1/lookup: where a short link goes, recorded nowhere, ADR 0083 in the engine).
+  // `lookupOnly` (/v1/lookup: where a short link goes, recorded nowhere, ADR 0083 in the engine; and B33's
+  // one `forget: true` that asks the engine to delete the push token as the person opts out).
   /** `path` on the endpoint, or an absolute URL (the engine's IPv4-only match URL, B24). */
   const call = (method: 'GET' | 'POST', path: string, body?: unknown, lookupOnly = false) =>
     timed(async (signal) => {
@@ -978,8 +991,18 @@ export function createStrait(config: CreateStraitConfig): Strait {
       return report;
     },
     async setEnabled(on) {
+      // B33: before going quiet, ask the engine to forget this phone's push token (once, best effort).
+      const pushed = !on && enabled !== false ? await storage.getItem(PUSH_TOKEN_KEY).catch(() => null) : null;
       enabled = on;
       if (!on) userId = null;
+      if (pushed) {
+        const token = (() => { try { return (JSON.parse(pushed) as { token?: unknown }).token; } catch { return undefined; } })();
+        const platform = typeof token === 'string' && token ? (await rt()).platform() : 'other';
+        if (platform !== 'other') {
+          await call('POST', '/v1/push-token', { publishableKey: config.publishableKey, platform, token, forget: true }, true).catch(() => undefined);
+        }
+        await storage.setItem(PUSH_TOKEN_KEY, '').catch(() => undefined);
+      }
       await storage.setItem(ENABLED_KEY, on ? '1' : '0').catch(() => undefined);
       if (!on) {
         // Opting out also deletes what was saved to send later.
@@ -1002,6 +1025,23 @@ export function createStrait(config: CreateStraitConfig): Strait {
       userId = field;
       // The switch not read yet (setUserId before start): drop it if the stored switch says off.
       if (field && enabled === undefined) void isEnabled().then((on) => { if (!on && userId === field) userId = null; });
+    },
+    async setPushToken(token) {
+      if (typeof token !== 'string' || !token.trim() || !(await isEnabled())) return;
+      token = token.trim();
+      const r = await rt();
+      const platform = r.platform();
+      if (platform === 'other') return;
+      const now = r.now();
+      const due = pushTokenDue(await storage.getItem(PUSH_TOKEN_KEY).catch(() => null), token, now);
+      if (!due.send) return;
+      const clickId = installTapClickId(await storage.getItem(INSTALL_TAP_KEY).catch(() => null));
+      const res = await call('POST', '/v1/push-token', {
+        publishableKey: config.publishableKey, platform, token, ...(due.previousToken ? { previousToken: due.previousToken } : {}),
+        ...(clickId ? { clickId } : {}), ...versions,
+      }).catch(() => null);
+      // Kept only after the engine took it (and only while still opted in); a failure retries at the next call.
+      if (res?.ok && enabled !== false) await storage.setItem(PUSH_TOKEN_KEY, pushTokenValue(token, now)).catch(() => undefined);
     },
     stop() {
       for (const u of unsubs.splice(0)) u();
