@@ -154,9 +154,10 @@ export interface LinkEvent {
    * app_link: verified https link opened the app directly ·
    * custom_scheme: a browser handed off to the app (yourapp://…) ·
    * install_referrer / fingerprint / clipboard: how a deferred link was found
-   * (clipboard = an exact match from the clipboard boost, B19).
+   * (clipboard = an exact match from the clipboard boost, B19) ·
+   * push: the app opened from a push notification that carried the link (`handlePushOpen`, B32).
    */
-  route: 'app_link' | 'custom_scheme' | 'install_referrer' | 'fingerprint' | 'clipboard';
+  route: 'app_link' | 'custom_scheme' | 'install_referrer' | 'fingerprint' | 'clipboard' | 'push';
   /** What the app was doing when the link arrived. */
   appState: 'closed' | 'background' | 'foreground';
   matched: boolean;
@@ -239,6 +240,15 @@ export interface CreateStraitConfig {
    * without it the SDK skips the clipboard step.
    */
   clipboard?: ClipboardAccess;
+  /**
+   * Consent first (contract B31, shared-spec ADR 0015): `true` = the SDK starts switched off until the app
+   * calls `setEnabled(true)` after the person agreed (DPDP / GDPR). Until then nothing about the device or
+   * the person is sent: no open reports, events, install matching or clipboard reads (short links still
+   * route through /v1/lookup, which records nothing). The answer is kept in `storage`, so later launches
+   * start with it; `setEnabled(false)` records a refusal or a withdrawal. Default `false` (on until
+   * `setEnabled(false)`, as before).
+   */
+  waitForConsent?: boolean;
   /** Tests / custom platforms. */
   runtime?: StraitRuntime;
   fetch?: typeof fetch;
@@ -259,6 +269,14 @@ export interface Strait {
    * link gives `matched:false, reason:'not_handoff'` without a network call.
    */
   claimHandoff(text: string): Promise<LinkEvent>;
+  /**
+   * The person tapped a push notification that carries a link (contract B32): call this from your
+   * notification-tap handler with that link (a Strait short link, or any link your app routes), instead of
+   * handing it to the OS. It routes like any link (`onLink`) and Strait records the app open with
+   * `route: 'push'`, joined to the link's tap, so push campaigns show up next to every other link.
+   * `launched: true` when the tap launched the app (it was closed). Works with any push provider.
+   */
+  handlePushOpen(url: string, options?: { launched?: boolean }): Promise<LinkEvent>;
   /** Send this app's fingerprint to the engine (debug comparison with the browser). */
   reportFingerprint(): Promise<unknown>;
   /** Engine's comparison of the app and browser fingerprints on this network. */
@@ -297,6 +315,7 @@ export interface Strait {
    * onLink; a short link is looked up through /v1/lookup, which records nothing (no tap, no open,
    * no tap id), so it still routes (`reason: 'disabled'` only if that lookup fails).
    * Back on: sending resumes, and a first-launch check skipped while off runs now.
+   * With `waitForConsent`, `setEnabled(true)` is the consent call (B31).
    */
   setEnabled(enabled: boolean): Promise<void>;
   /** The opt-out switch's current value (see setEnabled). */
@@ -401,14 +420,17 @@ export function createStrait(config: CreateStraitConfig): Strait {
   let isFirstLaunch = false;
   /** A direct link arrived in this launch (B6: the first-launch check then stays quiet). */
   let directArrived = false;
-  /** Opt-out switch, read from storage once; unreadable storage = the default (on), like every other read here. */
+  /**
+   * Opt-out switch, read from storage once. Nothing stored (or unreadable storage) = the default: on, or off
+   * until consent when `waitForConsent` (B31).
+   */
   let enabled: boolean | undefined;
   /** B27: in memory only, already hashed when it was an email or phone. */
   let userId: ReturnType<typeof userIdField> = null;
   const isEnabled = async (): Promise<boolean> => {
     if (enabled === undefined) {
       const v = await storage.getItem(ENABLED_KEY).catch(() => null);
-      enabled ??= v !== '0'; // a setEnabled() during the read wins
+      enabled ??= v == null ? !config.waitForConsent : v !== '0'; // a setEnabled() during the read wins
     }
     return enabled;
   };
@@ -578,7 +600,9 @@ export function createStrait(config: CreateStraitConfig): Strait {
       flushing = null;
     }));
 
-  async function handleUrl(raw: string, appState: LinkEvent['appState'], firstLaunch = false) {
+  async function handleUrl(raw: string, appState: LinkEvent['appState'], firstLaunch = false, push = false) {
+    /** B32: an open from a push notification keeps the route 'push' wherever the OS route would go. */
+    const linkRoute = push ? 'push' : 'app_link';
     directArrived = true;
     const r = await rt();
     const t0 = r.now();
@@ -595,7 +619,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
     const on = await isEnabled();
     announce({ id, kind: 'direct', appState, rawUrl: raw, at: t0 });
     if (!c) {
-      return emit(id, { kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched: false, reason: 'invalid_url', ms: r.now() - t0, at: t0 });
+      return emit(id, { kind: 'direct', route: linkRoute, appState, rawUrl: raw, matched: false, reason: 'invalid_url', ms: r.now() - t0, at: t0 });
     }
     // Opted out: ask only where the link goes (/v1/lookup records nothing). Key + host + path, no query;
     // no open report, no tap kept, no retry. An engine without it (404) or no network: 'disabled'.
@@ -605,7 +629,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
       const matched = json.matched === true;
       const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
       return emit(id, {
-        kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched, reason: matched ? undefined : str(json.reason) ?? 'disabled',
+        kind: 'direct', route: linkRoute, appState, rawUrl: raw, matched, reason: matched ? undefined : str(json.reason) ?? 'disabled',
         ...destination(matched ? str(json.longUrl) : undefined), linkId: str(json.linkId), ms: r.now() - t0, at: t0,
       });
     };
@@ -614,18 +638,18 @@ export function createStrait(config: CreateStraitConfig): Strait {
       // The lookup is also the open report (openId); the engine says whether
       // it recorded it, and anything short of that is retried via /v1/open.
       // B18: only host + path (+ utm_source) leave the device or reach storage.
-      const base: OpenReport = { openId: id, kind: 'direct', route: 'app_link', appState, platform, url: reportUrl(raw), matched: false, firstLaunch, at: t0, ...versions };
+      const base: OpenReport = { openId: id, kind: 'direct', route: linkRoute, appState, platform, url: reportUrl(raw), matched: false, firstLaunch, at: t0, ...versions };
       try {
         const { json } = await call('POST', '/v1/resolve', {
           publishableKey: config.publishableKey, url: base.url, platform, openId: id, appState, firstLaunch, at: t0,
-          ...deviceClassOf(r), ...versions,
+          ...(push ? { route: 'push' } : {}), ...deviceClassOf(r), ...versions,
         });
         const matched = json.matched === true;
         const reason = matched ? undefined : json.reason ?? json.error;
         if (matched) noteTap(replyClickId(json.clickId), t0, firstLaunch);
         if (json.recorded !== true) void report({ ...base, matched, reason, linkId: json.linkId });
         return emit(id, {
-          kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched, reason,
+          kind: 'direct', route: linkRoute, appState, rawUrl: raw, matched, reason,
           ...destination(matched ? json.longUrl : undefined), linkId: json.linkId,
           ms: r.now() - t0, at: t0,
         });
@@ -633,17 +657,17 @@ export function createStrait(config: CreateStraitConfig): Strait {
         // Switched off while the resolve was out (F4): route the way an opted-out tap does.
         if (!(await isEnabled())) return lookupOnly();
         void enqueue({ ...base, reason: 'network' });
-        return emit(id, { kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched: false, reason: 'network', ms: r.now() - t0, at: t0 });
+        return emit(id, { kind: 'direct', route: linkRoute, appState, rawUrl: raw, matched: false, reason: 'network', ms: r.now() - t0, at: t0 });
       }
     }
     if (c.clickId && on) noteTap(c.clickId, t0, firstLaunch);
     // Navigation never waits for the report.
     if (on && (!web || webTap)) void report({
-      openId: id, kind: 'direct', route: c.route, appState, platform, url: reportUrl(c.url),
+      openId: id, kind: 'direct', route: push ? 'push' : c.route, appState, platform, url: reportUrl(c.url),
       clickId: c.clickId ?? undefined, matched: true, firstLaunch, at: t0, ...versions,
     });
     return emit(id, {
-      kind: 'direct', route: c.route, appState, rawUrl: raw, matched: true,
+      kind: 'direct', route: push ? 'push' : c.route, appState, rawUrl: raw, matched: true,
       url: c.url, path: c.path, params: c.params, ms: r.now() - t0, at: t0,
     });
   }
@@ -896,6 +920,10 @@ export function createStrait(config: CreateStraitConfig): Strait {
       return (await call('POST', '/v1/debug/fingerprint', {
         publishableKey: config.publishableKey, origin: 'app', ...r.collectDevice(),
       })).json;
+    },
+    async handlePushOpen(url, options = {}) {
+      const r = await rt();
+      return handleUrl(url, options.launched ? 'closed' : tracker.classify(r.now()), false, true);
     },
     async compareFingerprint() {
       return (await call('GET', `/v1/debug/fingerprint?publishableKey=${encodeURIComponent(config.publishableKey)}`)).json;

@@ -285,6 +285,23 @@ too; prefix it (`u_12345678`) to keep it readable. Ids longer than 128 character
 characters are not sent (and clear the previous one). Anyone with your publishable key can send any
 `userId`, so treat it as a claim, like revenue sent from the app.
 
+### Opens from push notifications (`handlePushOpen`, contract B32)
+
+Put a Strait link in your push (for example `https://<your-handle>.strait.link/cart?utm_source=push`) and, when the
+person taps the notification, hand that link to Strait instead of opening it yourself:
+
+```ts
+// @react-native-firebase/messaging shown; any push library works the same way.
+messaging().onNotificationOpenedApp((m) => m.data?.link && strait.handlePushOpen(String(m.data.link)));
+messaging().getInitialNotification().then((m) => m?.data?.link && strait.handlePushOpen(String(m.data.link), { launched: true }));
+```
+
+It routes like any link (your `onLink` callback gets it, with `route: 'push'`), and Strait records the app open as
+a push open joined to the link's tap, so push campaigns show up in your dashboard next to every other link, and
+later `trackEvent` revenue joins that tap. `launched: true` says the tap launched the app (it was closed). Call it
+for the notification's link only, not `Linking.openURL` as well, or the open counts twice. Nothing is sent while
+switched off (the link still routes).
+
 ### Referral codes (preview, contract B21)
 
 When a deferred link's tap carried a referral code (the link's `referralCode`, or
@@ -302,7 +319,15 @@ Referrals are a preview and are not switched on yet; grant rewards from your ser
 
 ## User consent / opt-out
 
-If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `await strait.setEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled()` reads it.
+If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), create the client with `waitForConsent: true` and call `await strait.setEnabled(true)` when the person agrees (contract B31):
+
+```ts
+const strait = createStrait({ publishableKey, endpoint, storage: AsyncStorage, waitForConsent: true });
+await strait.start();                                   // nothing about the device is sent yet
+onConsentAnswer((agreed) => strait.setEnabled(agreed)); // your consent screen; kept across launches
+```
+
+Until the answer, the SDK behaves exactly as switched off (below), and the first-launch install check waits: `setEnabled(true)` runs it then, so a person who agrees on the first screen still gets the deferred link. The answer is stored, so later launches start with it, and `setEnabled(false)` records a refusal or a withdrawal. Without `waitForConsent` the SDK starts on, and you can call `await strait.setEnabled(false)` yourself; while off Strait sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled()` reads it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `matched: false, reason: 'disabled'`. The legacy `resolveDeferredLink` honours the same switch when you pass it the same `storage`: while off it sends nothing (no install) and returns no match. Whether you need consent, and for what, is a question for your own legal advice.
 
 ## Uninstall tracking (off by default)
