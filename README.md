@@ -305,6 +305,21 @@ Referrals are a preview and are not switched on yet; grant rewards from your ser
 If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `await strait.setEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled()` reads it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `matched: false, reason: 'disabled'`. The legacy `resolveDeferredLink` honours the same switch when you pass it the same `storage`: while off it sends nothing (no install) and returns no match. Whether you need consent, and for what, is a question for your own legal advice.
 
+## Uninstall tracking (off by default)
+
+Strait can tell you which installs were removed, per link and campaign, through the `app.uninstalled` webhook. It is off until a workspace owner or admin turns it on with your own push keys (`PUT /v1/uninstall-tracking`: the Firebase service account for Android, the APNs `.p8` key for iPhone). Then pass the app's push token every launch and whenever it changes:
+
+```ts
+import messaging from '@react-native-firebase/messaging';
+import { isUninstallCheck } from '@straitlink/react-native';
+
+await strait.setPushToken(await messaging().getToken());            // Android: FCM token. iPhone: the APNs token in hex
+messaging().onTokenRefresh((token) => strait.setPushToken(token));
+messaging().onMessage(async (m) => { if (isUninstallCheck(m.data)) return; /* your own messages */ });
+```
+
+The SDK sends the token at most once a day (or when it changes) with the install's tap, never while opted out; `setEnabled(false)` asks Strait to forget it. Strait then sends one silent push a day (data key `strait_uninstall_check`, nothing shown); when Google or Apple answer that the app is gone, the webhook goes out. Expect a delay of one to several days: a phone that stays offline is only found when it comes back.
+
 ## Check your setup (doctor)
 
 Most "the link opens the browser, not the app" reports are setup: the app isn't listed for your link

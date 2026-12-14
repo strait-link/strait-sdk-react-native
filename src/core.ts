@@ -621,3 +621,43 @@ export function sha256Hex(s: string): string {
   }
   return h.map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('');
 }
+
+/** B33: storage value of the last push token sent (key `strait.pushToken`). */
+export function pushTokenValue(token: string, at: number): string {
+  return JSON.stringify({ token, at });
+}
+
+/**
+ * B33: whether `token` should be sent now, and the token it replaces. Sent when it differs from the last one
+ * sent, or that send is 24 hours old or more (at most one request a day keeps the engine's "last seen" fresh).
+ */
+export function pushTokenDue(stored: string | null | undefined, token: string, now: number): { send: boolean; previousToken?: string } {
+  let last: { token?: unknown; at?: unknown } | null = null;
+  try {
+    last = stored ? (JSON.parse(stored) as { token?: unknown; at?: unknown }) : null;
+  } catch {
+    last = null;
+  }
+  const lastToken = typeof last?.token === 'string' && last.token ? last.token : undefined;
+  const at = typeof last?.at === 'number' && Number.isFinite(last.at) ? last.at : undefined;
+  if (lastToken !== token) return { send: true, ...(lastToken ? { previousToken: lastToken } : {}) };
+  return { send: at === undefined || now < at || now - at >= DAY_MS };
+}
+
+/** B33: the data key of the engine's daily silent push (uninstall tracking). */
+export const UNINSTALL_CHECK_KEY = 'strait_uninstall_check';
+
+/** B33: true for the daily uninstall-check silent message: the app shows nothing for it. */
+export function isUninstallCheck(data: Record<string, unknown> | null | undefined): boolean {
+  return !!data && typeof data === 'object' && Object.prototype.hasOwnProperty.call(data, UNINSTALL_CHECK_KEY);
+}
+
+/** B33: the install tap's id from `strait.installTap` (B28), or undefined. */
+export function installTapClickId(stored: string | null | undefined): string | undefined {
+  try {
+    const id = stored ? (JSON.parse(stored) as { clickId?: unknown }).clickId : undefined;
+    return typeof id === 'string' && CLICK_ID.test(id) ? id.toLowerCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
