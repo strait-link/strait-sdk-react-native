@@ -285,6 +285,23 @@ too; prefix it (`u_12345678`) to keep it readable. Ids longer than 128 character
 characters are not sent (and clear the previous one). Anyone with your publishable key can send any
 `userId`, so treat it as a claim, like revenue sent from the app.
 
+### Opens from push notifications (`handlePushOpen`, contract B32)
+
+Put a Strait link in your push (for example `https://<your-handle>.strait.link/cart?utm_source=push`) and, when the
+person taps the notification, hand that link to Strait instead of opening it yourself:
+
+```ts
+// @react-native-firebase/messaging shown; any push library works the same way.
+messaging().onNotificationOpenedApp((m) => m.data?.link && strait.handlePushOpen(String(m.data.link)));
+messaging().getInitialNotification().then((m) => m?.data?.link && strait.handlePushOpen(String(m.data.link), { launched: true }));
+```
+
+It routes like any link (your `onLink` callback gets it, with `route: 'push'`), and Strait records the app open as
+a push open joined to the link's tap, so push campaigns show up in your dashboard next to every other link, and
+later `trackEvent` revenue joins that tap. `launched: true` says the tap launched the app (it was closed). Call it
+for the notification's link only, not `Linking.openURL` as well, or the open counts twice. Nothing is sent while
+switched off (the link still routes).
+
 ### Referral codes (preview, contract B21)
 
 When a deferred link's tap carried a referral code (the link's `referralCode`, or
