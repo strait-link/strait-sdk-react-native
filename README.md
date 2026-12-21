@@ -41,14 +41,14 @@ the other app SDKs via shared golden vectors (run in CI here).
 
 ## Set it up with one command
 
-The 5-minute path. In your app's folder (Expo or bare React Native; Node 18.17 or newer, nothing to install first), with the publishable key from **Dashboard → Get started**:
+The 5-minute path. In your app's folder (Expo or bare React Native; Node 18.17 or newer, nothing to install first), with the publishable key from **your developer page → Keys**:
 
 ```sh
 npx @straitlink/cli init --key st_pub_live_… --host <your-handle>.strait.link --dry-run   # show what it will write
 npx @straitlink/cli init --key st_pub_live_… --host <your-handle>.strait.link             # write it
 ```
 
-It finds your app from its files, writes `links.ts` or `links.js` (plus `app/+native-intent.tsx` with Expo Router, or `src/links.ts` and `src/app/+native-intent.tsx` when your routes live in `src/app`) with your key, link address and an `onLink` handler, and prints what's left for you: the install command, the Android intent filters (or the Expo `app.json` block), the iPhone Associated Domains entry and what to fill in under **Dashboard → Apps & stores**. It never edits your existing files. Then check that your link domain lists your app:
+It finds your app from its files, writes `links.ts` or `links.js` (plus `app/+native-intent.tsx` with Expo Router, or `src/links.ts` and `src/app/+native-intent.tsx` when your routes live in `src/app`) with your key, link address and an `onLink` handler, and prints what's left for you: the install command, the Android intent filters (or the Expo `app.json` block), the iPhone Associated Domains entry and what to fill in under **step 2 of your developer page**. It never edits your existing files. Then check that your link domain lists your app:
 
 ```sh
 npx @straitlink/cli doctor --host <your-handle>.strait.link --android <your.package> --ios <your.bundle.id>
@@ -77,7 +77,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
   -d '{"publishableKey":"st_pub_live_…","url":"https://<your-handle>.strait.link/summer","platform":"android"}'
 ```
 
-**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **Dashboard → Get started** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
+**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **your developer page → Keys** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
 
 **3. Wire it.** Paste the `createStrait` block from [Use](#use) into your app's entry file, with your key and link address, and log every link: `strait.onLink((e) => console.log('Strait link:', e.matched, e.path, e.params));`. Rebuild, because the SDK adds native code.
 
@@ -89,7 +89,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
 |---|---|---|
 | Android: direct links and deferred links | ● Live | Exact match through the Play Install Referrer native module. |
 | iPhone links (Universal Links) | ● Live | The links themselves (Apple's Universal Links plus our association file) were proven on a real iPhone with the Swift reference app on 21 Oct 2026. This SDK's iOS glue is covered by unit tests and hasn't run on a real iPhone. |
-| iPhone: install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in Dashboard → Settings → iPhone installs: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
+| iPhone: install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in your developer page → Health: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
 | Store sheet: the store inside your app | New | Keeps the deep link through the install. On iPhone it needs your app's App Store ID. |
 | Expo config plugin | New | Writes Associated Domains, the App Links filter (`autoVerify`) and the scheme from `app.json`. |
 | New Architecture (bridgeless, Fabric) | ● Live | Built and run on Android and iOS in the example app. |
@@ -121,7 +121,7 @@ its exact deferred match; `expo-application` / `react-native-device-info` give t
 
 ### Expo: the config plugin
 
-Add the plugin with your link domain (Dashboard → Get started) and, if you use one, your custom scheme:
+Add the plugin with your link domain (on your developer page) and, if you use one, your custom scheme:
 
 ```json
 {
@@ -160,7 +160,7 @@ import * as Application from 'expo-application';
 import { createStrait, fromPlayInstallReferrer } from '@straitlink/react-native';
 
 const strait = createStrait({
-  publishableKey: 'st_pub_live_…',                         // Dashboard → Get started (safe in apps; never the secret key)
+  publishableKey: 'st_pub_live_…',                         // your developer page → Keys (safe in apps; never the secret key)
   endpoint: 'https://<your-handle>.strait.link',           // your workspace's link domain
   storage: AsyncStorage,                                   // required for reliable analytics
   installReferrer: fromPlayInstallReferrer(PlayInstallReferrer),
@@ -404,7 +404,7 @@ and the App Store privacy label to use: https://straitlink.in/docs/iphone-instal
 
 ### iPhone: you choose the deferred-link method (contract B19)
 
-You make the choice in **Dashboard → Settings → iPhone installs**, with two switches.
+You make the choice in **your developer page → Health**, with two switches.
 It applies at runtime: the SDK reads both switches from Strait's `/v1/match` reply
 (`ios: {deviceMatching, pasteHandoff}`) on the first launch of each install. Nothing
 is built into your app, so changing it needs **no app release**, and the SDK never
