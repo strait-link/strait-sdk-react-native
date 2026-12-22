@@ -9,7 +9,7 @@ export type { MatchInfo } from './core.js';
 export interface StraitConfig {
   /**
    * Your workspace's publishable key (`st_pub_live_…`), from Dashboard →
-   * Get started. Safe to ship in apps/websites — never use the secret key here.
+   * Setup → Your keys. Safe to ship in apps/websites — never use the secret key here.
    */
   publishableKey: string;
   /** The Strait link host, e.g. https://<your-handle>.strait.link. */

@@ -67,7 +67,7 @@ npx expo install @straitlink/react-native @react-native-async-storage/async-stor
 Bare React Native (then swap `expo-application` for `react-native-device-info`, see [Use](#use)):
 
 ```sh
-npm install @straitlink/react-native @react-native-async-storage/async-storage react-native-play-install-referrer react-native-device-info
+npm install @straitlink/react-native @react-native-async-storage/async-storage@^2 react-native-play-install-referrer react-native-device-info
 ```
 
 **2. Check your key and a link.** In **Dashboard → Links**, make a link with the path `summer` and the destination `https://shop.example.com/product/42`. Then ask Strait about it the way this SDK will:
@@ -113,7 +113,7 @@ The setup in [Use](#use) also needs these (it imports them; without them the app
 # Expo
 npx expo install @react-native-async-storage/async-storage react-native-play-install-referrer expo-application
 # Bare React Native
-npm install @react-native-async-storage/async-storage react-native-play-install-referrer react-native-device-info
+npm install @react-native-async-storage/async-storage@^2 react-native-play-install-referrer react-native-device-info   # 3.x does not build on React Native 0.89 yet
 ```
 
 AsyncStorage keeps the once-per-install flag and unsent reports; the Play Install Referrer gives Android
@@ -140,6 +140,54 @@ Several domains (a custom domain too) go in the same list. Expo Go can't open yo
 **You should see:** after `npx expo prebuild`, `android/app/src/main/AndroidManifest.xml` has
 `<intent-filter android:autoVerify="true">` with `android:host="<your-handle>.strait.link"`, and
 `ios/<App>/<App>.entitlements` lists `applinks:<your-handle>.strait.link`.
+
+### Bare React Native on iPhone: pass links to React Native (AppDelegate)
+
+Expo writes this for you, and so does the React Native 0.89 template: its `ios/<App>/SceneDelegate.swift`
+already calls `RCTLinkingManager.scene(…)`, so there is nothing to add (`strait init` checks and says so). An app
+with a `SceneDelegate.swift` that lacks those two calls needs them there, not in the AppDelegate (a scene app never
+calls the AppDelegate's open-URL methods). Otherwise, in a bare app, iOS hands a tapped link to your AppDelegate, and
+React Native only sees it if the AppDelegate passes it on to `RCTLinkingManager`. Without these lines a link tapped while the app
+is open, or any https link (Universal Link), never reaches `onLink`. Add the Associated Domains entry
+(`applinks:<your-handle>.strait.link`) and your scheme under Info → URL Types in Xcode too.
+
+React Native 0.77 and later (`ios/<App>/AppDelegate.swift`), inside `class AppDelegate`:
+
+```swift
+// at the top: import React
+func application(_ app: UIApplication, open url: URL,
+                 options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+  return RCTLinkingManager.application(app, open: url, options: options)
+}
+
+func application(_ application: UIApplication, continue userActivity: NSUserActivity,
+                 restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+  return RCTLinkingManager.application(application, continue: userActivity, restorationHandler: restorationHandler)
+}
+```
+
+Before 0.77 (`ios/<App>/AppDelegate.mm`): add `#import <React/RCTLinkingManager.h>` at the top, then inside
+`@implementation AppDelegate`:
+
+```objc
+- (BOOL)application:(UIApplication *)application
+            openURL:(NSURL *)url
+            options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options
+{
+  return [RCTLinkingManager application:application openURL:url options:options];
+}
+
+- (BOOL)application:(UIApplication *)application
+    continueUserActivity:(nonnull NSUserActivity *)userActivity
+      restorationHandler:(nonnull void (^)(NSArray<id<UIUserActivityRestoring>> * _Nullable))restorationHandler
+{
+  return [RCTLinkingManager application:application
+                   continueUserActivity:userActivity
+                     restorationHandler:restorationHandler];
+}
+```
+
+`npx @straitlink/cli init` prints the right version for your React Native.
 
 ### New Architecture
 
@@ -367,7 +415,7 @@ if (__DEV__) {
 ```
 
 An `error` line ends with what to do, e.g. `error app.missing: hilltop.strait.link doesn't list
-com.example.app. Fix: Add com.example.app in Dashboard → Apps & stores (listed now: …)`. It returns
+com.example.app. Fix: Add com.example.app in step 2 of your developer page or Settings › Your app and website (listed now: …)`. It returns
 `{ ok, findings: [{ id, severity, title, fix }] }`; `ok` is false when any finding is an `error`. On
 Android, pass `certSha256: ['AB:CD:…']` (from `./gradlew signingReport`) to also check this build's
 signing certificate. The free web checker and the docs cover what the app can't see (intent filters,
