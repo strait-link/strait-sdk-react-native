@@ -280,6 +280,23 @@ export function returnNote(stored: string | null | undefined, now: number): { da
   return { day, clickId: id, openId: `r${day}-${id}` };
 }
 
+/** B29: how long after a link open the app can confirm the screen it opened. */
+export const SCREEN_WINDOW_MS = 30_000;
+const SCREEN_NAME = /^[A-Za-z0-9_.:/-]{1,64}$/;
+
+/**
+ * The screen note for the last link open (contract B29), or null: `name` matches the strict
+ * pattern exactly (no trimming), `last` has a non-empty `openId` and a finite `at`, and
+ * `now` is 0 to SCREEN_WINDOW_MS after it.
+ */
+export function screenNote(name: string, last: { openId: string; at: number } | null | undefined, now: number): { openId: string; screen: string } | null {
+  if (typeof name !== 'string' || !SCREEN_NAME.test(name) || !last) return null;
+  const { openId, at } = last as { openId?: unknown; at?: unknown };
+  if (typeof openId !== 'string' || openId === '' || typeof at !== 'number' || !Number.isFinite(at)) return null;
+  const age = now - at;
+  return age >= 0 && age <= SCREEN_WINDOW_MS ? { openId, screen: name } : null;
+}
+
 /**
  * True when the remembered tap (`stored`, see `rememberTap`) is set but can no
  * longer be used: unreadable, malformed, or opened more than
@@ -483,7 +500,7 @@ export class AppStateTracker {
 }
 
 /** This SDK's version, sent as `sdkVersion` = `react-native/<it>` (td2-23, B25). Equals package.json (test/app-version.test.ts). */
-export const SDK_VERSION = '0.11.7';
+export const SDK_VERSION = '0.11.8';
 
 /** A version string as the engine keeps it: trimmed, at most 64 printable ASCII characters; else undefined (not sent). */
 export function cleanVersion(v: unknown): string | undefined {
@@ -660,4 +677,97 @@ export function installTapClickId(stored: string | null | undefined): string | u
   } catch {
     return undefined;
   }
+}
+
+// ── J15: "please update the app" (engine ADR 0240) ─────────────────────────
+
+/** The leading numeric part of a version (`3.10.1-beta` → [3, 10, 1]), or null. */
+function versionParts(v: unknown): number[] | null {
+  const m = typeof v === 'string' ? /^\d+(\.\d+)*/.exec(v.trim()) : null;
+  return m ? m[0].split('.').map(Number) : null;
+}
+
+/**
+ * Compares two app versions by their leading numeric part, segment by segment as integers, a missing segment = 0
+ * ("3.9" < "3.10", "4" == "4.0.0", "3.10.1-beta" == "3.10.1"). Negative, 0 or positive; null when either has no
+ * numeric start (an unknown version is never "too old").
+ */
+export function compareAppVersions(a: unknown, b: unknown): number | null {
+  const x = versionParts(a);
+  const y = versionParts(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/** What the SDK hands `onUpdateRequired`: this app is older than the workspace's minimum for this OS. */
+export interface UpdateRequiredInfo {
+  /** The running app's version (config.appVersion). */
+  appVersion: string;
+  /** The oldest version the workspace accepts (Dashboard, Apps page). */
+  minVersion: string;
+  /** Where to update (App Store / Google Play), when the engine knows it. */
+  storeUrl?: string;
+  /** Where the link goes (not delivered to onLink). */
+  url?: string;
+}
+
+/** `appUpdate.<os>` of a link answer (/v1/resolve, /v1/lookup, /v1/match, /v1/referrer), or null. https store URLs only. */
+export function replyAppUpdate(appUpdate: unknown, os: string): { minVersion: string; storeUrl?: string } | null {
+  const e = appUpdate && typeof appUpdate === 'object' ? (appUpdate as Record<string, any>)[os] : null;
+  if (!e || typeof e !== 'object' || versionParts(e.minVersion) === null) return null;
+  const storeUrl = typeof e.storeUrl === 'string' && e.storeUrl.startsWith('https://') ? e.storeUrl : undefined;
+  return storeUrl ? { minVersion: e.minVersion, storeUrl } : { minVersion: e.minVersion };
+}
+
+/** The update info when this app (`appVersion`) is older than the answer's minimum for `os`; else null. */
+export function updateRequired(appUpdate: unknown, os: string, appVersion: unknown, url: string | undefined): UpdateRequiredInfo | null {
+  const min = replyAppUpdate(appUpdate, os);
+  const app = cleanVersion(appVersion);
+  const cmp = min && app ? compareAppVersions(app, min.minVersion) : null;
+  if (cmp === null || cmp >= 0) return null;
+  return { appVersion: app!, ...min!, ...(url ? { url } : {}) };
+}
+
+/** F43-1 (contract B30): a link withheld by the update gate is kept this long (`strait.pendingUpdateLink`). */
+export const UPDATE_LINK_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The kept link to deliver on this start, or null. `stored` = `{"url","at","minVersion"}` as saved by the gate: due
+ * when it parses, `url` is a non-empty string, `at` is a finite number, `0 <= now - at < UPDATE_LINK_TTL_MS`, and
+ * `appVersion` is at least `minVersion` by the gate's own compare (`compareAppVersions`).
+ */
+export function pendingUpdateLinkDue(stored: string | null | undefined, appVersion: unknown, now: number): string | null {
+  const v = keptUpdateLink(stored, now);
+  const cmp = v ? compareAppVersions(cleanVersion(appVersion), v.minVersion) : null;
+  return v && cmp !== null && cmp >= 0 ? v.url : null;
+}
+
+/** The kept link when it is valid and inside its day (still too old or not); else null (clear it). */
+export function keptUpdateLink(stored: string | null | undefined, now: number): { url: string; minVersion: unknown } | null {
+  let v: any;
+  try {
+    v = JSON.parse(stored ?? '');
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== 'object' || typeof v.url !== 'string' || v.url === '' || typeof v.at !== 'number' || !Number.isFinite(v.at)) return null;
+  const age = now - v.at;
+  return age >= 0 && age < UPDATE_LINK_TTL_MS ? { url: v.url, minVersion: v.minVersion } : null;
+}
+
+/** The words of the default update sheet (book frame J15). */
+export function updateSheetWords(os: string, appName?: string): { title: string; message: string; update: string; notNow: string } {
+  const name = appName?.trim();
+  return {
+    title: 'Update the app to see this',
+    message: name
+      ? `This page needs a newer ${name} app. It takes about a minute.`
+      : 'This page needs a newer version of this app. It takes about a minute.',
+    update: os === 'ios' ? 'Update in the App Store' : 'Update on Google Play',
+    notNow: 'Not now',
+  };
 }

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AppStateTracker, browserScreenWidth, portraitScreenWidth, classifyUrl, normalizeLinkHosts, parseStraitClick, parseStraitLink,
   pruneOpenQueue, shouldRetryReport, splitUrl, takeClickId, eventClickId, replyClickId, reportUrl, staleTap, parseHandoffUrl, deviceClassForSize, firstLaunchState, retryDelayMs, installReferrerField, userIdField,
-  ATTRIBUTION_WINDOW_MS, INSTALL_REFERRER_MAX, USER_ID_MAX, returnNote, RETURN_DAYS, DAY_MS, OPEN_QUEUE_MAX, OPEN_QUEUE_MAX_AGE_MS, RESUME_WINDOW_MS, TRANSIENT_PAUSE_MS,
+  ATTRIBUTION_WINDOW_MS, INSTALL_REFERRER_MAX, USER_ID_MAX, returnNote, RETURN_DAYS, DAY_MS, screenNote, SCREEN_WINDOW_MS, pendingUpdateLinkDue, UPDATE_LINK_TTL_MS, OPEN_QUEUE_MAX, OPEN_QUEUE_MAX_AGE_MS, RESUME_WINDOW_MS, TRANSIENT_PAUSE_MS,
 } from '../src/core.js';
 
 /** Shared cross-SDK contract (shared-spec/conformance-vectors.json). */
@@ -11,7 +11,13 @@ const v = JSON.parse(readFileSync(new URL('./conformance-vectors.json', import.m
 
 describe('conformance vectors', () => {
   it('constants', () => {
-    expect({ RESUME_WINDOW_MS, TRANSIENT_PAUSE_MS, OPEN_QUEUE_MAX, OPEN_QUEUE_MAX_AGE_MS, ATTRIBUTION_WINDOW_MS, INSTALL_REFERRER_MAX, USER_ID_MAX, RETURN_DAYS, DAY_MS }).toEqual(v.constants);
+    expect({ RESUME_WINDOW_MS, TRANSIENT_PAUSE_MS, OPEN_QUEUE_MAX, OPEN_QUEUE_MAX_AGE_MS, ATTRIBUTION_WINDOW_MS, INSTALL_REFERRER_MAX, USER_ID_MAX, RETURN_DAYS, DAY_MS, SCREEN_WINDOW_MS, UPDATE_LINK_TTL_MS }).toEqual(v.constants);
+  });
+  it.each(v.pendingUpdateLinkDue)('pendingUpdateLinkDue (B30): $name', ({ stored, appVersion, now, expected }) => {
+    expect(pendingUpdateLinkDue(stored, appVersion, now)).toBe(expected);
+  });
+  it.each(v.screenNote)('screenNote: $name', ({ screen, last, now, expected }) => {
+    expect(screenNote(screen, last, now)).toEqual(expected);
   });
   it.each(v.userId)('userIdField (B27): $name', ({ input, expected }) => {
     expect(userIdField(input)).toEqual(expected);
@@ -59,8 +65,8 @@ describe('conformance vectors', () => {
   it.each(v.parseHandoffUrl)('parseHandoffUrl: $name', ({ text, linkHosts, expected }) => {
     expect(parseHandoffUrl(text, linkHosts)).toBe(expected);
   });
-  it('vectors v17', () => {
-    expect(v.version).toBe(17);
+  it('vectors v19', () => {
+    expect(v.version).toBe(19);
   });
   it.each(v.takeClickId)('takeClickId($input)', ({ input, expected }) => {
     expect(takeClickId(input)).toEqual(expected);
