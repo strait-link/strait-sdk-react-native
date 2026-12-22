@@ -16,7 +16,7 @@ A tap opens the exact screen, and every link open and install is recorded in you
 <p align="center">
   <a href="https://github.com/strait-link/strait-sdk-react-native/tags"><img alt="Latest version" src="https://img.shields.io/github/v/tag/strait-link/strait-sdk-react-native?sort=semver&label=version&style=flat-square&labelColor=0F0D0A&color=423B33"></a>
   <a href="https://straitlink.in/platform-status/"><img alt="SDK: Beta" src="https://img.shields.io/badge/SDK-beta-423B33?style=flat-square&labelColor=0F0D0A"></a>
-  <a href="https://straitlink.in/iphone-status/"><img alt="iPhone links: live · install matching: opt-in" src="https://img.shields.io/badge/iPhone%20links-live%20%C2%B7%20install%20matching%3A%20opt--in-423B33?style=flat-square&labelColor=0F0D0A"></a>
+  <a href="https://straitlink.in/iphone-status/"><img alt="iPhone links: live · install matching: live, off by default" src="https://img.shields.io/badge/iPhone%20links-live%20%C2%B7%20install%20matching%3A%20live%2C%20off%20by%20default-423B33?style=flat-square&labelColor=0F0D0A"></a>
   <a href="https://github.com/strait-link/strait-sdk-react-native/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/strait-link/strait-sdk-react-native/ci.yml?branch=main&label=CI&style=flat-square&labelColor=0F0D0A"></a>
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-423B33?style=flat-square&labelColor=0F0D0A"></a>
 </p>
@@ -41,14 +41,14 @@ the other app SDKs via shared golden vectors (run in CI here).
 
 ## Set it up with one command
 
-The 5-minute path. In your app's folder (Expo or bare React Native; Node 18.17 or newer, nothing to install first), with the publishable key from **Dashboard → Setup → Your keys**:
+The 5-minute path. In your app's folder (Expo or bare React Native; Node 18.17 or newer, nothing to install first), with the publishable key from **your developer page → Keys**:
 
 ```sh
 npx @straitlink/cli init --key st_pub_live_… --host <your-handle>.strait.link --dry-run   # show what it will write
 npx @straitlink/cli init --key st_pub_live_… --host <your-handle>.strait.link             # write it
 ```
 
-It finds your app from its files, writes `links.ts` or `links.js` (plus `app/+native-intent.tsx` with Expo Router, or `src/links.ts` and `src/app/+native-intent.tsx` when your routes live in `src/app`) with your key, link address and an `onLink` handler, and prints what's left for you: the install command, the Android intent filters (or the Expo `app.json` block), the iPhone Associated Domains entry and what to fill in under **Dashboard → Apps & stores**. It never edits your existing files. Then check that your link domain lists your app:
+It finds your app from its files, writes `links.ts` or `links.js` (plus `app/+native-intent.tsx` with Expo Router, or `src/links.ts` and `src/app/+native-intent.tsx` when your routes live in `src/app`) with your key, link address and an `onLink` handler, and prints what's left for you: the install command, the Android intent filters (or the Expo `app.json` block), the iPhone Associated Domains entry and what to fill in under **step 2 of your developer page**. It never edits your existing files. Then check that your link domain lists your app:
 
 ```sh
 npx @straitlink/cli doctor --host <your-handle>.strait.link --android <your.package> --ios <your.bundle.id>
@@ -77,7 +77,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
   -d '{"publishableKey":"st_pub_live_…","url":"https://<your-handle>.strait.link/summer","platform":"android"}'
 ```
 
-**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **Dashboard → Setup → Your keys** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
+**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **your developer page → Keys** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
 
 **3. Wire it.** Paste the `createStrait` block from [Use](#use) into your app's entry file, with your key and link address, and log every link: `strait.onLink((e) => console.log('Strait link:', e.matched, e.path, e.params));`. Rebuild, because the SDK adds native code.
 
@@ -89,14 +89,14 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
 |---|---|---|
 | Android: direct links and deferred links | ● Live | Exact match through the Play Install Referrer native module. |
 | iPhone links (Universal Links) | ● Live | The links themselves (Apple's Universal Links plus our association file) were proven on a real iPhone with the Swift reference app on 21 Oct 2026. This SDK's iOS glue is covered by unit tests and hasn't run on a real iPhone. |
-| iPhone: install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in Dashboard → Settings → iPhone installs: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
+| iPhone: install matching (deferred links) | ● Live, off by default | The match itself was proven on a real iPhone (iPhone 13, iOS 26.1) with the Swift reference app on 22 Dec 2026, and on iPhone simulators; this SDK's iOS glue is covered by unit tests. Off until the workspace owner switches it on in your developer page → Health: device matching, paste handoff, both or neither, read from Strait at runtime. iPhone matches are labelled Estimated. Where it stands: [iPhone status](https://straitlink.in/iphone-status/). |
 | Store sheet: the store inside your app | New | Keeps the deep link through the install. On iPhone it needs your app's App Store ID. |
 | Expo config plugin | New | Writes Associated Domains, the App Links filter (`autoVerify`) and the scheme from `app.json`. |
 | New Architecture (bridgeless, Fabric) | ● Live | Built and run on Android and iOS in the example app. |
 | Web (react-native-web, Expo web) | New | Web opens are counted only for landings from a Strait tap (the URL carries `strait_click`); needs an engine with web tap ids. Such a landing sends one open joined to the tap (`openId` `web-<tap id>`, so a reload counts once) and attributes later events. Any other page URL still reaches your link callback for routing but is not reported (a page view, not an open). A website has no install, so no deferred check runs and no visit counts as an install. The example app is built for the web in CI. |
 | Published on npm | ● Live | `npm install @straitlink/react-native` |
 
-● Live · ◐ Beta · ○ Planned · – Not yet · Opt-in: off until you switch it on · New: released, still young. The same words as the [platform status](https://straitlink.in/platform-status/) page.
+● Live · ◐ Beta · ○ Planned · – Not yet · New: released, still young. The same words as the [platform status](https://straitlink.in/platform-status/) page.
 
 ## Install
 
@@ -121,7 +121,7 @@ its exact deferred match; `expo-application` / `react-native-device-info` give t
 
 ### Expo: the config plugin
 
-Add the plugin with your link domain (step 1 of your developer page) and, if you use one, your custom scheme:
+Add the plugin with your link domain (on your developer page) and, if you use one, your custom scheme:
 
 ```json
 {
@@ -208,7 +208,7 @@ import * as Application from 'expo-application';
 import { createStrait, fromPlayInstallReferrer } from '@straitlink/react-native';
 
 const strait = createStrait({
-  publishableKey: 'st_pub_live_…',                         // Dashboard → Setup → Your keys (safe in apps; never the secret key)
+  publishableKey: 'st_pub_live_…',                         // your developer page → Keys (safe in apps; never the secret key)
   endpoint: 'https://<your-handle>.strait.link',           // your workspace's link domain
   storage: AsyncStorage,                                   // required for reliable analytics
   installReferrer: fromPlayInstallReferrer(PlayInstallReferrer),
@@ -292,6 +292,77 @@ from the screen's shorter side (600 dp or more = tablet). iPad Safari sends a Ma
 user agent, so this is the only way Strait can count iPad opens. A custom
 `runtime` can supply `deviceClass()` itself (`deviceClassForSize` is exported).
 
+### Confirm the screen a link opened
+
+Strait can see that your app received a link, but not which screen your router then showed. Tell it, on the
+screen you opened for the link, within 30 seconds of the open:
+
+```ts
+strait.onLink((e) => {
+  if (e.path?.startsWith('/p/')) navigation.navigate('ProductScreen', { slug: e.path.slice(3) });
+});
+
+// in ProductScreen
+useEffect(() => { void strait.screenShown('ProductScreen'); }, []);
+```
+
+The SDK attaches the name to the last link open it reported (a direct link or a matched install) and sends it
+once (contract B29): a second call for the same open, a call more than 30 s later, or a call with no link open
+sends nothing. A name is 1 to 64 characters of letters, digits and `_ . : / -` (no spaces, nothing else, not
+trimmed); any other name sends nothing. Offline or busy, it is saved and retried like an open report, and it
+waits behind its open when that open is still queued offline, and also waits while its open is still being
+sent, so it never reaches the engine first. Nothing
+while Strait is switched off or waiting for consent. Never throws. The dashboard then shows the open reached
+that screen, not only the app.
+
+### When the app is too old for a link
+
+Some links open pages your older app versions don't have. On the Dashboard **Apps** page, your developer sets the
+lowest app version that can open your links, for iPhone and Android apart. When a link opens an app older than
+that, the SDK does not hand the link to `onLink` (the old app would land on the wrong page). It asks the person to
+update instead (the SDK's sheet at most once per app launch). Pass `appVersion` to `createStrait`: without it the app is never
+"too old".
+
+Mount the SDK's sheet once at your app's root. It slides up over your app with "Update the app to see this", one
+line why, a button to the App Store or Google Play, and "Not now":
+
+```tsx
+import { StraitUpdateSheet } from '@straitlink/react-native';
+
+export default function App() {
+  return (
+    <>
+      <Navigation />
+      <StraitUpdateSheet appName="Hilltop Shoes" color="#0a7d4f" icon={require('./assets/icon.png')} />
+    </>
+  );
+}
+```
+
+All three props are optional. Without the sheet mounted the SDK shows an Alert with the same words and buttons.
+To draw your own, set the hook; the SDK then draws nothing and calls the hook for every link the app is too old for:
+
+```ts
+const strait = createStrait({
+  publishableKey: 'st_pub_live_…',
+  endpoint: 'https://<your-handle>.strait.link',
+  appVersion: Application.nativeApplicationVersion ?? undefined,
+  onUpdateRequired: ({ appVersion, minVersion, storeUrl, url }) => {
+    // appVersion < minVersion; storeUrl opens your app's store page (when the Apps page knows it); url is where the link goes
+  },
+});
+```
+
+Versions are compared by their leading numbers, part by part (3.9 is older than 3.10, 4 equals 4.0.0). A version
+that doesn't start with a number is never "too old". The store button needs your App Store ID (iPhone) or package
+name (Android) on the Apps page; without it the SDK logs one line and shows nothing.
+
+**Strait keeps the link for a day.** The SDK saves the link it held back on the device (the newest one wins). When
+the person updates and opens the app within 24 hours, `start()` hands that link to `onLink` once, like any link
+open, so the app opens right on the page they tapped. A link older than 24 hours is dropped; if the app is still too
+old, the link waits. Nothing is saved while Strait is switched off or waiting for consent, and `setEnabled(false)`
+deletes it (contract B30).
+
 ### Conversion events (revenue on the exact tap)
 
 ```ts
@@ -333,6 +404,23 @@ too; prefix it (`u_12345678`) to keep it readable. Ids longer than 128 character
 characters are not sent (and clear the previous one). Anyone with your publishable key can send any
 `userId`, so treat it as a claim, like revenue sent from the app.
 
+### Opens from push notifications (`handlePushOpen`, contract B32)
+
+Put a Strait link in your push (for example `https://<your-handle>.strait.link/cart?utm_source=push`) and, when the
+person taps the notification, hand that link to Strait instead of opening it yourself:
+
+```ts
+// @react-native-firebase/messaging shown; any push library works the same way.
+messaging().onNotificationOpenedApp((m) => m.data?.link && strait.handlePushOpen(String(m.data.link)));
+messaging().getInitialNotification().then((m) => m?.data?.link && strait.handlePushOpen(String(m.data.link), { launched: true }));
+```
+
+It routes like any link (your `onLink` callback gets it, with `route: 'push'`), and Strait records the app open as
+a push open joined to the link's tap, so push campaigns show up in your dashboard next to every other link, and
+later `trackEvent` revenue joins that tap. `launched: true` says the tap launched the app (it was closed). Call it
+for the notification's link only, not `Linking.openURL` as well, or the open counts twice. Nothing is sent while
+switched off (the link still routes).
+
 ### Referral codes (preview, contract B21)
 
 When a deferred link's tap carried a referral code (the link's `referralCode`, or
@@ -350,8 +438,31 @@ Referrals are a preview and are not switched on yet; grant rewards from your ser
 
 ## User consent / opt-out
 
-If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `await strait.setEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device. The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled()` reads it.
+If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), create the client with `waitForConsent: true` and call `await strait.setEnabled(true)` when the person agrees (contract B31):
+
+```ts
+const strait = createStrait({ publishableKey, endpoint, storage: AsyncStorage, waitForConsent: true });
+await strait.start();                                   // nothing about the device is sent yet
+onConsentAnswer((agreed) => strait.setEnabled(agreed)); // your consent screen; kept across launches
+```
+
+Until the answer, the SDK behaves exactly as switched off (below), and the first-launch install check waits: `setEnabled(true)` runs it then, so a person who agrees on the first screen still gets the deferred link. The answer is stored, so later launches start with it, and `setEnabled(false)` records a refusal or a withdrawal. Without `waitForConsent` the SDK starts on, and you can call `await strait.setEnabled(false)` yourself; while off Strait sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled()` reads it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `matched: false, reason: 'disabled'`. The legacy `resolveDeferredLink` honours the same switch when you pass it the same `storage`: while off it sends nothing (no install) and returns no match. Whether you need consent, and for what, is a question for your own legal advice.
+
+## Uninstall tracking (off by default)
+
+Strait can tell you which installs were removed, per link and campaign, through the `app.uninstalled` webhook. It is off until a workspace owner or admin turns it on with your own push keys (`PUT /v1/uninstall-tracking`: the Firebase service account for Android, the APNs `.p8` key for iPhone). Then pass the app's push token every launch and whenever it changes:
+
+```ts
+import messaging from '@react-native-firebase/messaging';
+import { isUninstallCheck } from '@straitlink/react-native';
+
+await strait.setPushToken(await messaging().getToken());            // Android: FCM token. iPhone: the APNs token in hex
+messaging().onTokenRefresh((token) => strait.setPushToken(token));
+messaging().onMessage(async (m) => { if (isUninstallCheck(m.data)) return; /* your own messages */ });
+```
+
+The SDK sends the token at most once a day (or when it changes) with the install's tap, never while opted out; `setEnabled(false)` asks Strait to forget it. Strait then sends one silent push a day (data key `strait_uninstall_check`, nothing shown); when Google or Apple answer that the app is gone, the webhook goes out. Expect a delay of one to several days: a phone that stays offline is only found when it comes back.
 
 ## Check your setup (doctor)
 
@@ -400,12 +511,19 @@ never a cross-app identity.
 
 On Android's first launch the SDK also sends the Play install referrer string as read (`installReferrer`, contract B26) with the call that records the install, so the install keeps its campaign. Strait keeps only `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` and `utm_content`; `gclid` and any other parameter in it are dropped on arrival, never stored or logged. Not sent on the debug re-check, on iPhone, or while switched off.
 
+**"Came back" notes (contract B28).** So the dashboard can show whether the people a campaign brought came back
+(D1 / D7 / D30), the SDK sends at most three tiny notes per install, ever: the first time the app starts or comes to
+the front on day 1, day 7 and day 30 after the install. Each note carries only the install's tap id (Strait's own
+random id for the tap that brought the install, which the SDK already keeps), the day number, the platform and the
+app / SDK version. No device id, no user id, no URL. Installs that no Strait link brought send nothing. Nothing is
+sent while switched off, and `setEnabled(false)` deletes the stored install tap, so that install never sends a note again.
+
 How iPhone install matching works, what is kept (IP only as a keyed hash, for 1 hour)
 and the App Store privacy label to use: https://straitlink.in/docs/iphone-install-matching/ .
 
 ### iPhone: you choose the deferred-link method (contract B19)
 
-You make the choice in **Dashboard → Settings → iPhone installs**, with two switches.
+You make the choice in **your developer page → Health**, with two switches.
 It applies at runtime: the SDK reads both switches from Strait's `/v1/match` reply
 (`ios: {deviceMatching, pasteHandoff}`) on the first launch of each install. Nothing
 is built into your app, so changing it needs **no app release**, and the SDK never

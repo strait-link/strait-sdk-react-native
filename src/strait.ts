@@ -10,7 +10,13 @@ import {
   classifyUrl,
   eventClickId,
   firstLaunchState,
+  installTapValue,
+  installTapClickId,
+  pushTokenDue,
+  pushTokenValue,
+  returnNote,
   newEventId,
+  screenNote,
   reportUrl,
   staleTap,
   newOpenId,
@@ -30,7 +36,11 @@ import {
   retryDelayMs,
   splitUrl,
   userIdField,
+  updateRequired,
+  pendingUpdateLinkDue,
+  keptUpdateLink,
   type DeviceClass,
+  type UpdateRequiredInfo,
 } from './core.js';
 import { doctorFindings, doctorHost, type DoctorFinding, type DoctorReport } from './doctor.js';
 
@@ -132,6 +142,8 @@ export interface StraitRuntime {
    * (strait_click); other page URLs reach the link callback, unreported. Left out = an app.
    */
   isWeb?(): boolean;
+  /** J15: the default "please update the app" prompt (the React Native runtimes supply one). */
+  updatePrompt?(info: UpdateRequiredInfo): void;
 }
 
 /** Persistent key/value storage, e.g. @react-native-async-storage/async-storage. */
@@ -149,9 +161,10 @@ export interface LinkEvent {
    * app_link: verified https link opened the app directly ·
    * custom_scheme: a browser handed off to the app (yourapp://…) ·
    * install_referrer / fingerprint / clipboard: how a deferred link was found
-   * (clipboard = an exact match from the clipboard boost, B19).
+   * (clipboard = an exact match from the clipboard boost, B19) ·
+   * push: the app opened from a push notification that carried the link (`handlePushOpen`, B32).
    */
-  route: 'app_link' | 'custom_scheme' | 'install_referrer' | 'fingerprint' | 'clipboard';
+  route: 'app_link' | 'custom_scheme' | 'install_referrer' | 'fingerprint' | 'clipboard' | 'push';
   /** What the app was doing when the link arrived. */
   appState: 'closed' | 'background' | 'foreground';
   matched: boolean;
@@ -234,6 +247,23 @@ export interface CreateStraitConfig {
    * without it the SDK skips the clipboard step.
    */
   clipboard?: ClipboardAccess;
+  /**
+   * Consent first (contract B31, shared-spec ADR 0015): `true` = the SDK starts switched off until the app
+   * calls `setEnabled(true)` after the person agreed (DPDP / GDPR). Until then nothing about the device or
+   * the person is sent: no open reports, events, install matching or clipboard reads (short links still
+   * route through /v1/lookup, which records nothing). The answer is kept in `storage`, so later launches
+   * start with it; `setEnabled(false)` records a refusal or a withdrawal. Default `false` (on until
+   * `setEnabled(false)`, as before).
+   */
+  waitForConsent?: boolean;
+  /**
+   * J15: the app is older than the minimum version the workspace set on the Dashboard Apps page for a link it
+   * opened. The link is not handed to onLink (the old app would land on the wrong page); this runs instead, for
+   * every such link. Left out = the SDK's own sheet, once per launch (mount `<StraitUpdateSheet />`, else an Alert).
+   * The link is kept for a day and delivered on the first start() after the update (B30).
+   * Needs `appVersion`: without it the app is never "too old".
+   */
+  onUpdateRequired?: (info: UpdateRequiredInfo) => void;
   /** Tests / custom platforms. */
   runtime?: StraitRuntime;
   fetch?: typeof fetch;
@@ -254,6 +284,14 @@ export interface Strait {
    * link gives `matched:false, reason:'not_handoff'` without a network call.
    */
   claimHandoff(text: string): Promise<LinkEvent>;
+  /**
+   * The person tapped a push notification that carries a link (contract B32): call this from your
+   * notification-tap handler with that link (a Strait short link, or any link your app routes), instead of
+   * handing it to the OS. It routes like any link (`onLink`) and Strait records the app open with
+   * `route: 'push'`, joined to the link's tap, so push campaigns show up next to every other link.
+   * `launched: true` when the tap launched the app (it was closed). Works with any push provider.
+   */
+  handlePushOpen(url: string, options?: { launched?: boolean }): Promise<LinkEvent>;
   /** Send this app's fingerprint to the engine (debug comparison with the browser). */
   reportFingerprint(): Promise<unknown>;
   /** Engine's comparison of the app and browser fingerprints on this network. */
@@ -278,6 +316,12 @@ export interface Strait {
   /** Send saved open reports now (also happens on start and on resume). */
   flushOpenReports(): Promise<void>;
   /**
+   * Contract B29: call it on the screen your router opened for a link, within 30 s of the open, e.g.
+   * `strait.screenShown('ProductScreen')`. One note per link open (the first call wins); a name is 1-64
+   * of letters, digits and `_ . : / -`, anything else sends nothing. Nothing while switched off. Never throws.
+   */
+  screenShown(name: string): Promise<void>;
+  /**
    * Setup check for debug builds (contract B23): the key, the endpoint, and whether your link
    * domain's assetlinks.json (Android) / apple-app-site-association (iOS) lists this app (Android:
    * also this build's signing certificate). React Native can't read the package or bundle ID
@@ -292,6 +336,7 @@ export interface Strait {
    * onLink; a short link is looked up through /v1/lookup, which records nothing (no tap, no open,
    * no tap id), so it still routes (`reason: 'disabled'` only if that lookup fails).
    * Back on: sending resumes, and a first-launch check skipped while off runs now.
+   * With `waitForConsent`, `setEnabled(true)` is the consent call (B31).
    */
   setEnabled(enabled: boolean): Promise<void>;
   /** The opt-out switch's current value (see setEnabled). */
@@ -304,6 +349,14 @@ export interface Strait {
    * out (setEnabled(false) also clears it). Never logged.
    */
   setUserId(id: string | null): void;
+  /**
+   * Uninstall tracking (contract B33, off until your workspace turns it on): pass your app's push token, every
+   * launch and whenever it changes. Android: the FCM registration token (`messaging().getToken()`); iPhone: the
+   * APNs device token in hex (`messaging().getAPNSToken()`, or your native module's). Sent at most once a day or
+   * when it changes, with the install's tap, never while opted out. Strait then sends one silent push a day; check
+   * incoming messages with `isUninstallCheck(data)` and show nothing for it.
+   */
+  setPushToken(token: string): Promise<void>;
   stop(): void;
 }
 
@@ -333,6 +386,31 @@ interface QueuedEvent {
 }
 
 /** One app open as reported to POST /v1/open (contract B14). */
+/** B28: a "came back" note (day 1, 7 or 30 after the install), saved like an open report. */
+interface ReturnReport {
+  type: 'return';
+  openId: string;
+  kind: 'return';
+  day: number;
+  clickId: string;
+  platform: string;
+  at: number;
+  appVersion?: string;
+  sdkVersion?: string;
+}
+
+/** B29: the screen the app showed for a link open, saved like an open report. */
+interface ScreenReport {
+  type: 'screen';
+  openId: string;
+  kind: 'screen';
+  screen: string;
+  platform: string;
+  at: number;
+  appVersion?: string;
+  sdkVersion?: string;
+}
+
 interface OpenReport {
   openId: string;
   kind: 'direct' | 'deferred';
@@ -356,6 +434,10 @@ const QUEUE_KEY = 'strait.pendingOpens';
 const TAP_KEY = 'strait.lastTap';
 const INSTALL_TIME_KEY = 'strait.installTime';
 const ENABLED_KEY = 'strait.enabled';
+const INSTALL_TAP_KEY = 'strait.installTap';
+const PUSH_TOKEN_KEY = 'strait.pushToken';
+/** F43-1 (B30): the link the update gate withheld, `{url, at, minVersion}`, delivered after the update (24 h). */
+const UPDATE_LINK_KEY = 'strait.pendingUpdateLink';
 /** Per request, like the Android SDK's 10 s connect/read timeouts. */
 const HTTP_TIMEOUT_MS = 10_000;
 export function createStrait(config: CreateStraitConfig): Strait {
@@ -373,16 +455,21 @@ export function createStrait(config: CreateStraitConfig): Strait {
   let isFirstLaunch = false;
   /** A direct link arrived in this launch (B6: the first-launch check then stays quiet). */
   let directArrived = false;
-  /** Opt-out switch, read from storage once; unreadable storage = the default (on), like every other read here. */
+  /**
+   * Opt-out switch, read from storage once. Nothing stored (or unreadable storage) = the default: on, or off
+   * until consent when `waitForConsent` (B31).
+   */
   let enabled: boolean | undefined;
   /** This run's Paste handoff choice from /v1/match (in memory only, never stored); doctor()'s S7.c check reads it. */
   let pasteSeen = false;
+  /** B29: the last link open reported (direct or deferred), in memory only; a screen note clears it. */
+  let lastLinkOpen: { openId: string; at: number } | null = null;
   /** B27: in memory only, already hashed when it was an email or phone. */
   let userId: ReturnType<typeof userIdField> = null;
   const isEnabled = async (): Promise<boolean> => {
     if (enabled === undefined) {
       const v = await storage.getItem(ENABLED_KEY).catch(() => null);
-      enabled ??= v !== '0'; // a setEnabled() during the read wins
+      enabled ??= v == null ? !config.waitForConsent : v !== '0'; // a setEnabled() during the read wins
     }
     return enabled;
   };
@@ -405,8 +492,30 @@ export function createStrait(config: CreateStraitConfig): Strait {
   const announce = (s: LinkStart) => {
     for (const cb of startListeners) safely(cb, s);
   };
-  const emit = (id: string, e: Omit<LinkEvent, 'id'>) => {
+  let updatePrompted = false;
+  /** F43-1: writes of `strait.pendingUpdateLink`, one at a time (the newest withheld link wins). */
+  let updateLinkWrite: Promise<unknown> = Promise.resolve();
+  const keepUpdateLink = (value: string) => {
+    updateLinkWrite = updateLinkWrite
+      .then(async () => {
+        if (await isEnabled()) await storage.setItem(UPDATE_LINK_KEY, value);
+      })
+      .catch(() => undefined);
+  };
+  /**
+   * `appUpdate` = the engine answer's field (J15): a matched link this app is too old for is not delivered; it is
+   * kept for a day (F43-1) and the host's hook runs for every such link (L43-2), else the runtime's sheet, once per launch.
+   */
+  const emit = (id: string, e: Omit<LinkEvent, 'id'>, appUpdate?: unknown, r?: StraitRuntime) => {
     const event = { id, ...e };
+    const update = e.matched && appUpdate && r ? updateRequired(appUpdate, r.platform(), config.appVersion, e.url) : null;
+    if (update) {
+      if (config.onUpdateRequired) safely(config.onUpdateRequired, update);
+      else if (!updatePrompted && r?.updatePrompt) safely(r.updatePrompt.bind(r), update);
+      updatePrompted = true;
+      if (update.url) keepUpdateLink(JSON.stringify({ url: update.url, at: r!.now(), minVersion: update.minVersion }));
+      return event;
+    }
     events.push(event);
     for (const cb of listeners) safely(cb, event);
     return event;
@@ -427,7 +536,8 @@ export function createStrait(config: CreateStraitConfig): Strait {
     }
   };
   // Every engine call goes through here: while opted out nothing leaves the device, except
-  // `lookupOnly` (/v1/lookup: where a short link goes, recorded nowhere, ADR 0083 in the engine).
+  // `lookupOnly` (/v1/lookup: where a short link goes, recorded nowhere, ADR 0083 in the engine; and B33's
+  // one `forget: true` that asks the engine to delete the push token as the person opts out).
   /** `path` on the endpoint, or an absolute URL (the engine's IPv4-only match URL, B24). */
   const call = (method: 'GET' | 'POST', path: string, body?: unknown, lookupOnly = false) =>
     timed(async (signal) => {
@@ -452,10 +562,13 @@ export function createStrait(config: CreateStraitConfig): Strait {
     tapWrite = tapWrite.then(() => storage.setItem(TAP_KEY, value)).catch(() => undefined);
   };
   // Checked inside the chain: a reply that lands after setEnabled(false) keeps no tap.
-  const noteTap = (clickId: string | null | undefined, at: number) => {
+  // B28: `install` = this open is the install's own first open; its tap id is kept once as the install tap.
+  const noteTap = (clickId: string | null | undefined, at: number, install = false) => {
     tapWrite = tapWrite
       .then(async () => {
-        if (await isEnabled()) await storage.setItem(TAP_KEY, clickId ? rememberTap(clickId, at) : '');
+        if (!(await isEnabled())) return;
+        await storage.setItem(TAP_KEY, clickId ? rememberTap(clickId, at) : '');
+        if (install && clickId && !(await storage.getItem(INSTALL_TAP_KEY))) await storage.setItem(INSTALL_TAP_KEY, installTapValue(clickId, at));
       })
       .catch(() => undefined);
   };
@@ -477,7 +590,9 @@ export function createStrait(config: CreateStraitConfig): Strait {
     queueOp = p.catch(() => undefined);
     return p;
   };
-  type Queued = OpenReport | QueuedEvent;
+  type Queued = OpenReport | ReturnReport | ScreenReport | QueuedEvent;
+  /** B29 R1: an open report (not a screen note or an event) for this openId. */
+  const isOpenOf = (q: Queued, openId: string) => !('type' in q) && q.openId === openId;
   const readQueue = async (): Promise<Queued[]> => {
     try {
       const v = JSON.parse((await storage.getItem(QUEUE_KEY)) ?? '[]');
@@ -507,6 +622,12 @@ export function createStrait(config: CreateStraitConfig): Strait {
       if ('type' in report && report.type === 'event') {
         const { type: _t, at: _a, ...event } = report;
         res = await call('POST', '/v1/event', { publishableKey: config.publishableKey, ...event });
+      } else if ('type' in report && report.type === 'return') {
+        const { type: _t, ...note } = report; // B28: no device class, nothing but the note
+        res = await call('POST', '/v1/open', { publishableKey: config.publishableKey, ...note });
+      } else if ('type' in report && report.type === 'screen') {
+        const { type: _t, ...note } = report; // B29: no device class, nothing but the note
+        res = await call('POST', '/v1/open', { publishableKey: config.publishableKey, ...note });
       } else {
         res = await call('POST', '/v1/open', { publishableKey: config.publishableKey, ...report, ...deviceClassOf(r) });
       }
@@ -517,8 +638,15 @@ export function createStrait(config: CreateStraitConfig): Strait {
       return null;
     }
   };
+  /** B29 R1: an open being sent (until answered, or queued on failure); a screen note waits for it. */
+  const inflight = new Map<string, Promise<unknown>>();
+  const track = <T,>(openId: string, p: Promise<T>): Promise<T> => {
+    inflight.set(openId, p);
+    void p.catch(() => undefined).then(() => { if (inflight.get(openId) === p) inflight.delete(openId); });
+    return p;
+  };
   /** Report an open now; keep it for retry if it doesn't get through. */
-  const report = async (rep: OpenReport) => {
+  const report = async (rep: OpenReport | ReturnReport | ScreenReport) => {
     const status = await sendReport(rep);
     if (shouldRetryReport(status)) await enqueue(rep);
     else void flush(); // the network works: send anything saved earlier
@@ -530,22 +658,28 @@ export function createStrait(config: CreateStraitConfig): Strait {
       if (r.now() < holdUntil || !(await isEnabled())) return; // C1: the server asked us to wait
       const queue = pruneOpenQueue(await readQueue(), r.now());
       const keep: Queued[] = [];
+      const gone = new Set<Queued>(); // sent or ended (4xx): no longer in the queue
       let stop = false;
       for (const rep of queue) {
         // Once one gets no answer, a 429 or a 5xx, keep the rest for later.
-        if (stop) {
+        // B29 R1: a screen note waits while its open is still in the queue (the engine drops a note ahead of it).
+        const waits = 'type' in rep && rep.type === 'screen' && queue.some((q) => !gone.has(q) && isOpenOf(q, rep.openId));
+        if (stop || waits) {
           keep.push(rep);
           continue;
         }
         stop = shouldRetryReport(await sendReport(rep));
         if (stop) keep.push(rep);
+        else gone.add(rep);
       }
       await writeQueue(keep);
     }).finally(() => {
       flushing = null;
     }));
 
-  async function handleUrl(raw: string, appState: LinkEvent['appState'], firstLaunch = false) {
+  async function handleUrl(raw: string, appState: LinkEvent['appState'], firstLaunch = false, push = false) {
+    /** B32: an open from a push notification keeps the route 'push' wherever the OS route would go. */
+    const linkRoute = push ? 'push' : 'app_link';
     directArrived = true;
     const r = await rt();
     const t0 = r.now();
@@ -562,7 +696,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
     const on = await isEnabled();
     announce({ id, kind: 'direct', appState, rawUrl: raw, at: t0 });
     if (!c) {
-      return emit(id, { kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched: false, reason: 'invalid_url', ms: r.now() - t0, at: t0 });
+      return emit(id, { kind: 'direct', route: linkRoute, appState, rawUrl: raw, matched: false, reason: 'invalid_url', ms: r.now() - t0, at: t0 });
     }
     // Opted out: ask only where the link goes (/v1/lookup records nothing). Key + host + path, no query;
     // no open report, no tap kept, no retry. An engine without it (404) or no network: 'disabled'.
@@ -572,45 +706,51 @@ export function createStrait(config: CreateStraitConfig): Strait {
       const matched = json.matched === true;
       const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
       return emit(id, {
-        kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched, reason: matched ? undefined : str(json.reason) ?? 'disabled',
+        kind: 'direct', route: linkRoute, appState, rawUrl: raw, matched, reason: matched ? undefined : str(json.reason) ?? 'disabled',
         ...destination(matched ? str(json.longUrl) : undefined), linkId: str(json.linkId), ms: r.now() - t0, at: t0,
-      });
+      }, json.appUpdate, r);
     };
     if (c.needsResolve && !on) return lookupOnly();
     if (c.needsResolve) {
       // The lookup is also the open report (openId); the engine says whether
       // it recorded it, and anything short of that is retried via /v1/open.
       // B18: only host + path (+ utm_source) leave the device or reach storage.
-      const base: OpenReport = { openId: id, kind: 'direct', route: 'app_link', appState, platform, url: reportUrl(raw), matched: false, firstLaunch, at: t0, ...versions };
+      const base: OpenReport = { openId: id, kind: 'direct', route: linkRoute, appState, platform, url: reportUrl(raw), matched: false, firstLaunch, at: t0, ...versions };
+      if (!web) lastLinkOpen = { openId: id, at: t0 };
+      let answered!: () => void;
+      void track(id, new Promise<void>((res) => (answered = res)));
       try {
         const { json } = await call('POST', '/v1/resolve', {
           publishableKey: config.publishableKey, url: base.url, platform, openId: id, appState, firstLaunch, at: t0,
-          ...deviceClassOf(r), ...versions,
+          ...(push ? { route: 'push' } : {}), ...deviceClassOf(r), ...versions,
         });
         const matched = json.matched === true;
         const reason = matched ? undefined : json.reason ?? json.error;
-        if (matched) noteTap(replyClickId(json.clickId), t0);
-        if (json.recorded !== true) void report({ ...base, matched, reason, linkId: json.linkId });
+        if (matched) noteTap(replyClickId(json.clickId), t0, firstLaunch);
+        if (json.recorded !== true) void track(id, report({ ...base, matched, reason, linkId: json.linkId }));
         return emit(id, {
-          kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched, reason,
+          kind: 'direct', route: linkRoute, appState, rawUrl: raw, matched, reason,
           ...destination(matched ? json.longUrl : undefined), linkId: json.linkId,
           ms: r.now() - t0, at: t0,
-        });
+        }, json.appUpdate, r);
       } catch {
         // Switched off while the resolve was out (F4): route the way an opted-out tap does.
         if (!(await isEnabled())) return lookupOnly();
-        void enqueue({ ...base, reason: 'network' });
-        return emit(id, { kind: 'direct', route: 'app_link', appState, rawUrl: raw, matched: false, reason: 'network', ms: r.now() - t0, at: t0 });
+        void track(id, enqueue({ ...base, reason: 'network' }));
+        return emit(id, { kind: 'direct', route: linkRoute, appState, rawUrl: raw, matched: false, reason: 'network', ms: r.now() - t0, at: t0 });
+      } finally {
+        answered(); // any report or queueing of this open is tracked by now
       }
     }
-    if (c.clickId && on) noteTap(c.clickId, t0);
+    if (c.clickId && on) noteTap(c.clickId, t0, firstLaunch);
     // Navigation never waits for the report.
-    if (on && (!web || webTap)) void report({
-      openId: id, kind: 'direct', route: c.route, appState, platform, url: reportUrl(c.url),
+    if (on && !web) lastLinkOpen = { openId: id, at: t0 };
+    if (on && (!web || webTap)) void track(id, report({
+      openId: id, kind: 'direct', route: push ? 'push' : c.route, appState, platform, url: reportUrl(c.url),
       clickId: c.clickId ?? undefined, matched: true, firstLaunch, at: t0, ...versions,
-    });
+    }));
     return emit(id, {
-      kind: 'direct', route: c.route, appState, rawUrl: raw, matched: true,
+      kind: 'direct', route: push ? 'push' : c.route, appState, rawUrl: raw, matched: true,
       url: c.url, path: c.path, params: c.params, ms: r.now() - t0, at: t0,
     });
   }
@@ -636,7 +776,11 @@ export function createStrait(config: CreateStraitConfig): Strait {
     // link is here, since no event may follow it (a loading state would never end).
     const quiet = () => record && directArrived;
     if (!quiet()) announce({ id, kind: 'deferred', appState: 'closed', at: t0 });
-    const done = (e: Omit<LinkEvent, 'id'>): LinkEvent => (quiet() ? { id, ...e } : emit(id, e));
+    const done = (e: Omit<LinkEvent, 'id'>): LinkEvent => {
+      if (quiet()) return { id, ...e };
+      if (record && e.matched) lastLinkOpen = { openId: id, at: t0 }; // B29: the install's own link open
+      return emit(id, e, appUpdate, r);
+    };
     // No answer, 429 or 5xx = try again next launch (reported as 'network').
     const answered = async (path: string, body: unknown) => {
       const res = await call('POST', path, body);
@@ -646,6 +790,8 @@ export function createStrait(config: CreateStraitConfig): Strait {
     // B19: the workspace's live Paste handoff switch, from this launch's
     // /v1/match reply only. Never stored: the next check asks the engine again.
     let pasteHandoff = false;
+    /** J15: the matched answer's appUpdate (/v1/referrer or /v1/match). */
+    let appUpdate: unknown;
     // Signal matching (B7 referrer / B8 match). Returns the event, not emitted.
     const signal = async (): Promise<Omit<LinkEvent, 'id'>> => {
       // B26: the raw Play referrer rides on the calls that record the install, so the install keeps its campaign.
@@ -660,7 +806,8 @@ export function createStrait(config: CreateStraitConfig): Strait {
             publishableKey: config.publishableKey, linkId, clickId, platform: 'android', ...tag, ...versions, ...install,
           });
           if (json.matched) {
-            if (record) noteTap(replyClickId(json.clickId, clickId), t0);
+            appUpdate = json.appUpdate;
+            if (record) noteTap(replyClickId(json.clickId, clickId), t0, true);
             return {
               kind: 'deferred', route: 'install_referrer', appState: 'closed', matched: true,
               ...destination(json.longUrl), linkId: json.linkId ?? linkId, ...referral(true, json.referralCode), ...matchOf(true, json.match), ms: r.now() - t0, at: t0,
@@ -677,7 +824,8 @@ export function createStrait(config: CreateStraitConfig): Strait {
       const v4 = record && first.matched !== true ? ipv4MatchUrl(first.ipv4Match) : null;
       const again = v4 ? await answered(v4, body).then((res) => res.json, () => null) : null;
       const json = again?.matched === true ? again : first;
-      if (record && json.matched === true) noteTap(replyClickId(json.clickId), t0);
+      if (record && json.matched === true) noteTap(replyClickId(json.clickId), t0, true);
+      appUpdate = json.appUpdate;
       return {
         kind: 'deferred', route: 'fingerprint', appState: 'closed', matched: json.matched === true,
         reason: json.matched ? undefined : 'no_match', ...destination(json.matched ? json.longUrl : undefined),
@@ -707,7 +855,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
         publishableKey: config.publishableKey, token, platform: 'ios', ...tag, ...versions,
       });
       if (json.matched !== true) return done(result); // not claimable: keep the match result
-      noteTap(replyClickId(json.clickId), t0);
+      noteTap(replyClickId(json.clickId), t0, true);
       return done({
         kind: 'deferred', route: 'clipboard', appState: 'closed', matched: true,
         ...destination(json.longUrl), linkId: json.linkId, ...referral(true, json.referralCode), ...matchOf(true, json.match), ms: r.now() - t0, at: t0,
@@ -758,6 +906,27 @@ export function createStrait(config: CreateStraitConfig): Strait {
     }
   }
 
+  // B28: the day 1 / 7 / 30 "came back" note. Marked sent before it goes (a failed write sends nothing),
+  // one check at a time; then reported like an open (queued and retried on no answer, 429 or 5xx).
+  let returnCheck: Promise<void> | null = null;
+  const checkReturn = (): Promise<void> =>
+    (returnCheck ??= (async () => {
+      const r = await rt();
+      if (r.isWeb?.() === true || !(await isEnabled())) return;
+      await tapWrite;
+      const stored = await storage.getItem(INSTALL_TAP_KEY);
+      const now = r.now();
+      const note = returnNote(stored, now);
+      if (!note) return;
+      const tap = JSON.parse(stored!) as { at: number; sent?: unknown };
+      const sent = Array.isArray(tap.sent) ? tap.sent.filter((d): d is number => typeof d === 'number') : [];
+      await storage.setItem(INSTALL_TAP_KEY, installTapValue(note.clickId, tap.at, [...sent, note.day]));
+      if (!(await isEnabled())) return; // switched off meanwhile
+      await report({ type: 'return', openId: note.openId, kind: 'return', day: note.day, clickId: note.clickId, platform: r.platform(), at: now, ...versions });
+    })().catch(() => undefined).finally(() => {
+      returnCheck = null;
+    }));
+
   const markChecked = () => storage.setItem(DEFERRED_FLAG, '1').catch(() => undefined);
   /** The once-per-install check; marked done only once the engine answered (offline → next launch;
    *  switched off meanwhile → when back on). */
@@ -790,7 +959,10 @@ export function createStrait(config: CreateStraitConfig): Strait {
       unsubs.push(
         r.onAppState((s) => {
           tracker.onState(s, r.now());
-          if (s === 'active') void flush();
+          if (s === 'active') {
+            void flush();
+            void checkReturn();
+          }
         }),
         r.onURL((u) => void handleUrl(u, tracker.classify(r.now()))),
       );
@@ -808,8 +980,19 @@ export function createStrait(config: CreateStraitConfig): Strait {
         if (s.clearFlag) await storage.setItem(DEFERRED_FLAG, '').catch(() => undefined);
         if (s.storeInstallTime !== null) await storage.setItem(INSTALL_TIME_KEY, s.storeInstallTime).catch(() => undefined);
         firstLaunch = s.firstLaunch;
+        // B28: a new install (or a restored backup of another one) starts without an install tap.
+        if (firstLaunch) await storage.setItem(INSTALL_TAP_KEY, '').catch(() => undefined);
       }
       isFirstLaunch = firstLaunch;
+      // F43-1 (B30): the link the update gate kept, once the app is new enough (within 24 h). Cleared first: one delivery ever.
+      if (await isEnabled()) {
+        const stored = await storage.getItem(UPDATE_LINK_KEY).catch(() => null);
+        const due = pendingUpdateLinkDue(stored, config.appVersion, r.now());
+        if (due || (stored && !keptUpdateLink(stored, r.now()))) {
+          const cleared = await storage.setItem(UPDATE_LINK_KEY, '').then(() => true, () => false);
+          if (due && cleared) await handleUrl(due, 'closed');
+        }
+      }
       if (initial) {
         // Opened by a link on first launch = the user's intent right now: no
         // deferred check, but this open still counts as the install's first.
@@ -819,6 +1002,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
         if (await isEnabled()) await firstCheck();
         else deferredDue = true; // opted out: not marked done, runs when switched back on
       }
+      void checkReturn();
       void flush();
     },
     onLink(cb) {
@@ -837,6 +1021,10 @@ export function createStrait(config: CreateStraitConfig): Strait {
       return (await call('POST', '/v1/debug/fingerprint', {
         publishableKey: config.publishableKey, origin: 'app', ...r.collectDevice(),
       })).json;
+    },
+    async handlePushOpen(url, options = {}) {
+      const r = await rt();
+      return handleUrl(url, options.launched ? 'closed' : tracker.classify(r.now()), false, true);
     },
     async compareFingerprint() {
       return (await call('GET', `/v1/debug/fingerprint?publishableKey=${encodeURIComponent(config.publishableKey)}`)).json;
@@ -909,14 +1097,27 @@ export function createStrait(config: CreateStraitConfig): Strait {
       return report;
     },
     async setEnabled(on) {
+      // B33: before going quiet, ask the engine to forget this phone's push token (once, best effort).
+      const pushed = !on && enabled !== false ? await storage.getItem(PUSH_TOKEN_KEY).catch(() => null) : null;
       enabled = on;
-      if (!on) userId = null;
+      if (!on) userId = lastLinkOpen = null;
+      if (pushed) {
+        const token = (() => { try { return (JSON.parse(pushed) as { token?: unknown }).token; } catch { return undefined; } })();
+        const platform = typeof token === 'string' && token ? (await rt()).platform() : 'other';
+        if (platform !== 'other') {
+          await call('POST', '/v1/push-token', { publishableKey: config.publishableKey, platform, token, forget: true }, true).catch(() => undefined);
+        }
+        await storage.setItem(PUSH_TOKEN_KEY, '').catch(() => undefined);
+      }
       await storage.setItem(ENABLED_KEY, on ? '1' : '0').catch(() => undefined);
       if (!on) {
         // Opting out also deletes what was saved to send later.
         await serial(() => writeQueue([]));
         setTap('');
-        await tapWrite;
+        // B28: an install that opted out never sends a "came back" note again.
+        tapWrite = tapWrite.then(() => storage.setItem(INSTALL_TAP_KEY, '')).catch(() => undefined);
+        updateLinkWrite = updateLinkWrite.then(() => storage.setItem(UPDATE_LINK_KEY, '')).catch(() => undefined);
+        await Promise.all([tapWrite, updateLinkWrite]);
         return;
       }
       if (deferredDue) {
@@ -926,11 +1127,52 @@ export function createStrait(config: CreateStraitConfig): Strait {
       void flush();
     },
     isEnabled,
+    async screenShown(name) {
+      try {
+        const r = await rt();
+        if (r.isWeb?.() === true || !(await isEnabled())) return;
+        const now = r.now();
+        const note = screenNote(name, lastLinkOpen, now);
+        if (!note) return;
+        lastLinkOpen = null; // one note per open
+        // R1 (ADR 0013): its open still being sent: wait for the answer (or for it to be queued).
+        for (let p; (p = inflight.get(note.openId)); ) await p.catch(() => undefined);
+        if (!(await isEnabled())) return;
+        const rep: ScreenReport = { type: 'screen', openId: note.openId, kind: 'screen', screen: note.screen, platform: r.platform(), at: now, ...versions };
+        // R1: its open still queued (offline): queue the note behind it instead of sending it ahead.
+        const queued = await serial(async () => {
+          const q = await readQueue();
+          if (!q.some((x) => isOpenOf(x, rep.openId))) return false;
+          if (await isEnabled()) await writeQueue(pruneOpenQueue([...q, rep], now));
+          return true;
+        });
+        if (!queued) await report(rep);
+      } catch {
+        // never throws
+      }
+    },
     setUserId(id) {
       const field = enabled === false ? null : userIdField(id);
       userId = field;
       // The switch not read yet (setUserId before start): drop it if the stored switch says off.
       if (field && enabled === undefined) void isEnabled().then((on) => { if (!on && userId === field) userId = null; });
+    },
+    async setPushToken(token) {
+      if (typeof token !== 'string' || !token.trim() || !(await isEnabled())) return;
+      token = token.trim();
+      const r = await rt();
+      const platform = r.platform();
+      if (platform === 'other') return;
+      const now = r.now();
+      const due = pushTokenDue(await storage.getItem(PUSH_TOKEN_KEY).catch(() => null), token, now);
+      if (!due.send) return;
+      const clickId = installTapClickId(await storage.getItem(INSTALL_TAP_KEY).catch(() => null));
+      const res = await call('POST', '/v1/push-token', {
+        publishableKey: config.publishableKey, platform, token, ...(due.previousToken ? { previousToken: due.previousToken } : {}),
+        ...(clickId ? { clickId } : {}), ...versions,
+      }).catch(() => null);
+      // Kept only after the engine took it (and only while still opted in); a failure retries at the next call.
+      if (res?.ok && enabled !== false) await storage.setItem(PUSH_TOKEN_KEY, pushTokenValue(token, now)).catch(() => undefined);
     },
     stop() {
       for (const u of unsubs.splice(0)) u();

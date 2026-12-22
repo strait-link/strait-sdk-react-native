@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.8 (10 Dec 2026)
+## Unreleased
 
 - SDK-25: `fromRNClipboard(Clipboard)` for `@react-native-clipboard/clipboard`. Its `hasWebURL` is iOS's
   `detectPatterns(.probableWebURL)`, which sees the Paste handoff link the tap page copies as plain text, with no
@@ -11,8 +11,51 @@
   `paste.no_adapter` (no `clipboard` passed) or `paste.adapter_blind` (`fromExpoClipboard`). Warnings never make
   `ok` false; the choice is still never stored.
 
-## 0.11.7 (10 Dec 2026)
+## 0.11.8 (22 Dec 2026)
 
+- `strait.screenShown(name)` (contract B29, shared-spec ADR 0013): call it on the screen your router opened for a
+  link, within 30 s of the open. The SDK sends one note per link open (`POST /v1/open {kind: "screen", screen,
+  openId}` of the last direct or matched deferred open, kept in memory only), saved and retried like an open
+  report. Names: 1 to 64 of letters, digits and `_ . : / -`; anything else sends nothing. Nothing while switched
+  off or waiting for consent (`waitForConsent`). Engines without it answer 400, which ends the note. The note never
+  goes ahead of its open: it waits while the open is being sent, and queues behind it when the open is still queued
+  offline (R1, shared-spec e14092e, b9ba8a2).
+- "Please update the app" (J15, engine ADR 0240; contract B30, shared-spec ADR 0014): when a link answer
+  (`/v1/resolve`, `/v1/lookup`, `/v1/match`, `/v1/referrer`) carries `appUpdate.<ios|android>.minVersion` and the
+  app's `appVersion` is older, the link is not handed to `onLink`. The update prompt runs instead:
+  `onUpdateRequired(info)` when set (for every held-back link), else the new `<StraitUpdateSheet />` when mounted,
+  else an Alert with the same words (the built-in sheet at most once per launch). The link is kept on the device for
+  a day (`strait.pendingUpdateLink`, newest wins): the next `start()` after the update, within 24 hours, hands it to
+  `onLink` once, reported as a direct link open. Nothing is saved while off or waiting for consent;
+  `setEnabled(false)` deletes it. Off unless the workspace sets a minimum app version: the engine sends no
+  `appUpdate` otherwise. New exports `StraitUpdateSheet`, `compareAppVersions`, `updateSheetWords`,
+  `reactNativeUpdatePrompt`, type `UpdateRequiredInfo`; in `core`: `pendingUpdateLinkDue`, `UPDATE_LINK_TTL_MS`.
+- Conformance vectors v19 (`screenNote`, `pendingUpdateLinkDue`, `SCREEN_WINDOW_MS`, `UPDATE_LINK_TTL_MS`).
+
+## 0.11.7 (22 Dec 2026)
+
+- Docs: iPhone install matching is live (proven on a real iPhone 13, iOS 26.1, 22 Dec 2026) and stays off by
+  default until the workspace owner switches it on. The README and AGENTS.md no longer call it opt-in or say the
+  real-iPhone run is pending. No code change.
+- Uninstall tracking (contract B33, shared-spec ADR 0017, engine ADR 0271; off until the workspace turns it on):
+  `setPushToken(token)` sends the app's push token to `POST /v1/push-token` with the install tap, at most once a day
+  or when it changes, never while opted out; `setEnabled(false)` asks the engine to forget it (`forget: true`).
+  `isUninstallCheck(data)` / `UNINSTALL_CHECK_KEY` mark the daily silent push so the app shows nothing.
+- `handlePushOpen(url, { launched })` (contract B32, shared-spec ADR 0016, engine ADR 0270): call it from your
+  notification-tap handler with the push's link. It routes like any link and reports the open with `route: 'push'`
+  (`/v1/resolve` for a short link, else `/v1/open`; queued and retried like every open), joined to the link's tap.
+  `LinkEvent.route` gains `'push'`. Needs an engine with migration 0270 (an older engine records it as `app_link`).
+- `waitForConsent` (contract B31, shared-spec ADR 0015): `createStrait({ …, waitForConsent: true })` starts the SDK
+  switched off until the app calls `setEnabled(true)` after the person agreed (DPDP / GDPR consent first). Until then no
+  open reports, events, install matching or clipboard reads; links still route (short links through `/v1/lookup`,
+  which records nothing) and the first-launch install check waits for the answer. The answer is kept in `storage`.
+  Also on the legacy `resolveDeferredLink`. Default `false`: nothing changes for apps that don't set it.
+- "Came back" notes (contract B28, shared-spec ADR 0012): the SDK keeps the tap id of the link that brought the
+  install (`strait.installTap`, written once by the install's first open) and sends at most three notes per install,
+  ever: on day 1, 7 and 30 after the install, the first time the app starts or comes to the front that day
+  (`POST /v1/open {kind: "return", day, clickId, openId: "r<day>-<tap id>"}`, saved and retried like an open report).
+  No new identifier. Nothing while switched off; `setEnabled(false)` also deletes the install tap. Never on the web.
+  Feeds the dashboard's Came back D1 / D7 / D30 columns. Conformance vectors v17 (`returnNote`).
 - `doctor()` fixes point where a developer can act, in the V13 dashboard's words (shared-spec ADR 0002 amendment,
   10 Dec 2026): app IDs and fingerprints → "step 2 of your developer page or Settings › Your app and website"; the
   publishable key and link domain → "step 1 of your developer page"; a secret key in the app → revoke it in "Developer ›
@@ -21,6 +64,7 @@
 - README: the iPhone AppDelegate lines a bare React Native app needs (`RCTLinkingManager`, Swift for React Native
   0.77 and later, Objective-C `AppDelegate.mm` before), so links tapped while the app is open reach `onLink`.
   The React Native 0.89 template's `SceneDelegate.swift` already does it (checked 10 Dec 2026).
+- Dev only: `vite` pinned to 8.3.7 (GHSA-p4f5-76q4-ffq7) in the test toolchain; nothing in the published package changes.
 
 ## 0.11.6 (10 Nov 2026)
 
