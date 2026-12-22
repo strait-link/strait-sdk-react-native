@@ -26,6 +26,8 @@ export interface StraitConfig {
   storage?: KeyValueStore;
   /** Your app's version, sent as `appVersion` with the install check (see `CreateStraitConfig.appVersion`). */
   appVersion?: string;
+  /** The same as `CreateStraitConfig.waitForConsent`: no answer stored yet = nothing is sent (B31). */
+  waitForConsent?: boolean;
 }
 
 export interface MatchResult {
@@ -48,14 +50,15 @@ const NONE: MatchResult = { matched: false, matchMethod: 'none' };
  * Never throws — returns a no-match result on any error.
  */
 export async function resolveDeferredLink(config: StraitConfig): Promise<MatchResult> {
-  // Opted out (ADR 0002): no referrer or match call, so no install is recorded. Unreadable = on, as in createStrait.
+  // Opted out (ADR 0002): no referrer or match call, so no install is recorded. Unreadable = the default, as in
+  // createStrait: on, or off until consent with waitForConsent (B31).
   let enabled: string | null | undefined = null;
   try {
     enabled = await config.storage?.getItem('strait.enabled');
   } catch {
     // unreadable = on
   }
-  if (enabled === '0') return NONE;
+  if (enabled === '0' || (enabled == null && config.waitForConsent)) return NONE;
   const doFetch = config.fetch ?? globalThis.fetch;
   let adapter: NativeAdapter;
   try {
@@ -144,5 +147,5 @@ export {
   type StoreSheetResult,
   type StoreSheetStyle,
 } from './store-sheet.js';
-export { splitUrl, deviceClassForSize, type DeviceClass } from './core.js';
+export { splitUrl, deviceClassForSize, isUninstallCheck, UNINSTALL_CHECK_KEY, type DeviceClass } from './core.js';
 export { doctorFindings, type DoctorFinding, type DoctorReport } from './doctor.js';

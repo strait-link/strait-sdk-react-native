@@ -248,6 +248,38 @@ export function eventClickId(stored: string | null | undefined, now: number, exp
   return age >= 0 && age <= ATTRIBUTION_WINDOW_MS ? clickId.toLowerCase() : null;
 }
 
+/** B28: the days after the install that send a "came back" note, and a day in ms. */
+export const RETURN_DAYS = [1, 7, 30] as const;
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Storage value for the install's tap (key `strait.installTap`, B28): `{"clickId":…,"at":<epoch ms>,"sent":[…]}`. */
+export function installTapValue(clickId: string, at: number, sent: number[] = []): string {
+  return JSON.stringify({ clickId: clickId.toLowerCase(), at, sent });
+}
+
+/**
+ * The "came back" note due now (contract B28), or null: the install tap (`stored`, see
+ * `installTapValue`) is readable, `day` = whole days since the install open is 1, 7 or 30, and
+ * that day was not sent yet. At most three per install, ever.
+ */
+export function returnNote(stored: string | null | undefined, now: number): { day: number; clickId: string; openId: string } | null {
+  if (!stored) return null;
+  let tap: unknown;
+  try {
+    tap = JSON.parse(stored);
+  } catch {
+    return null;
+  }
+  const { clickId, at, sent } = (tap ?? {}) as { clickId?: unknown; at?: unknown; sent?: unknown };
+  if (typeof clickId !== 'string' || !CLICK_ID.test(clickId)) return null;
+  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0 || now < at) return null;
+  const day = Math.floor((now - at) / DAY_MS);
+  if (!(RETURN_DAYS as readonly number[]).includes(day)) return null;
+  if (Array.isArray(sent) && sent.some((d) => d === day)) return null;
+  const id = clickId.toLowerCase();
+  return { day, clickId: id, openId: `r${day}-${id}` };
+}
+
 /**
  * True when the remembered tap (`stored`, see `rememberTap`) is set but can no
  * longer be used: unreadable, malformed, or opened more than
@@ -588,4 +620,44 @@ export function sha256Hex(s: string): string {
     [a, b, c, d, e, f, g, k].forEach((v, i) => (h[i] = (h[i]! + v) | 0));
   }
   return h.map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+/** B33: storage value of the last push token sent (key `strait.pushToken`). */
+export function pushTokenValue(token: string, at: number): string {
+  return JSON.stringify({ token, at });
+}
+
+/**
+ * B33: whether `token` should be sent now, and the token it replaces. Sent when it differs from the last one
+ * sent, or that send is 24 hours old or more (at most one request a day keeps the engine's "last seen" fresh).
+ */
+export function pushTokenDue(stored: string | null | undefined, token: string, now: number): { send: boolean; previousToken?: string } {
+  let last: { token?: unknown; at?: unknown } | null = null;
+  try {
+    last = stored ? (JSON.parse(stored) as { token?: unknown; at?: unknown }) : null;
+  } catch {
+    last = null;
+  }
+  const lastToken = typeof last?.token === 'string' && last.token ? last.token : undefined;
+  const at = typeof last?.at === 'number' && Number.isFinite(last.at) ? last.at : undefined;
+  if (lastToken !== token) return { send: true, ...(lastToken ? { previousToken: lastToken } : {}) };
+  return { send: at === undefined || now < at || now - at >= DAY_MS };
+}
+
+/** B33: the data key of the engine's daily silent push (uninstall tracking). */
+export const UNINSTALL_CHECK_KEY = 'strait_uninstall_check';
+
+/** B33: true for the daily uninstall-check silent message: the app shows nothing for it. */
+export function isUninstallCheck(data: Record<string, unknown> | null | undefined): boolean {
+  return !!data && typeof data === 'object' && Object.prototype.hasOwnProperty.call(data, UNINSTALL_CHECK_KEY);
+}
+
+/** B33: the install tap's id from `strait.installTap` (B28), or undefined. */
+export function installTapClickId(stored: string | null | undefined): string | undefined {
+  try {
+    const id = stored ? (JSON.parse(stored) as { clickId?: unknown }).clickId : undefined;
+    return typeof id === 'string' && CLICK_ID.test(id) ? id.toLowerCase() : undefined;
+  } catch {
+    return undefined;
+  }
 }
