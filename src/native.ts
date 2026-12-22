@@ -4,14 +4,16 @@
  * never depend on dynamic import().
  */
 // @ts-expect-error optional peer dependency, present in React Native apps
-import { AppState, Dimensions, Linking, NativeModules, PixelRatio, Platform } from 'react-native';
+import { Alert, AppState, Dimensions, Linking, NativeModules, PixelRatio, Platform } from 'react-native';
 import { deviceClassForSize, portraitScreenWidth } from './core.js';
 import { reactNativeStoreSheetOpener } from './store-sheet.js';
 import type { StraitRuntime } from './strait.js';
+import { reactNativeUpdatePrompt } from './update-prompt.js';
 
 export function nativeRuntime(opts: { installReferrer?: () => Promise<string | null> } = {}): StraitRuntime {
   return {
     storeSheet: reactNativeStoreSheetOpener({ NativeModules, Linking }),
+    updatePrompt: reactNativeUpdatePrompt({ Alert, Linking, Platform }),
     platform: () => (Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'other'),
     isWeb: () => Platform.OS === 'web',
     collectDevice: () => ({

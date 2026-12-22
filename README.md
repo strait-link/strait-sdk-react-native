@@ -292,6 +292,77 @@ from the screen's shorter side (600 dp or more = tablet). iPad Safari sends a Ma
 user agent, so this is the only way Strait can count iPad opens. A custom
 `runtime` can supply `deviceClass()` itself (`deviceClassForSize` is exported).
 
+### Confirm the screen a link opened
+
+Strait can see that your app received a link, but not which screen your router then showed. Tell it, on the
+screen you opened for the link, within 30 seconds of the open:
+
+```ts
+strait.onLink((e) => {
+  if (e.path?.startsWith('/p/')) navigation.navigate('ProductScreen', { slug: e.path.slice(3) });
+});
+
+// in ProductScreen
+useEffect(() => { void strait.screenShown('ProductScreen'); }, []);
+```
+
+The SDK attaches the name to the last link open it reported (a direct link or a matched install) and sends it
+once (contract B29): a second call for the same open, a call more than 30 s later, or a call with no link open
+sends nothing. A name is 1 to 64 characters of letters, digits and `_ . : / -` (no spaces, nothing else, not
+trimmed); any other name sends nothing. Offline or busy, it is saved and retried like an open report, and it
+waits behind its open when that open is still queued offline, and also waits while its open is still being
+sent, so it never reaches the engine first. Nothing
+while Strait is switched off or waiting for consent. Never throws. The dashboard then shows the open reached
+that screen, not only the app.
+
+### When the app is too old for a link
+
+Some links open pages your older app versions don't have. On the Dashboard **Apps** page, your developer sets the
+lowest app version that can open your links, for iPhone and Android apart. When a link opens an app older than
+that, the SDK does not hand the link to `onLink` (the old app would land on the wrong page). It asks the person to
+update instead (the SDK's sheet at most once per app launch). Pass `appVersion` to `createStrait`: without it the app is never
+"too old".
+
+Mount the SDK's sheet once at your app's root. It slides up over your app with "Update the app to see this", one
+line why, a button to the App Store or Google Play, and "Not now":
+
+```tsx
+import { StraitUpdateSheet } from '@straitlink/react-native';
+
+export default function App() {
+  return (
+    <>
+      <Navigation />
+      <StraitUpdateSheet appName="Hilltop Shoes" color="#0a7d4f" icon={require('./assets/icon.png')} />
+    </>
+  );
+}
+```
+
+All three props are optional. Without the sheet mounted the SDK shows an Alert with the same words and buttons.
+To draw your own, set the hook; the SDK then draws nothing and calls the hook for every link the app is too old for:
+
+```ts
+const strait = createStrait({
+  publishableKey: 'st_pub_live_…',
+  endpoint: 'https://<your-handle>.strait.link',
+  appVersion: Application.nativeApplicationVersion ?? undefined,
+  onUpdateRequired: ({ appVersion, minVersion, storeUrl, url }) => {
+    // appVersion < minVersion; storeUrl opens your app's store page (when the Apps page knows it); url is where the link goes
+  },
+});
+```
+
+Versions are compared by their leading numbers, part by part (3.9 is older than 3.10, 4 equals 4.0.0). A version
+that doesn't start with a number is never "too old". The store button needs your App Store ID (iPhone) or package
+name (Android) on the Apps page; without it the SDK logs one line and shows nothing.
+
+**Strait keeps the link for a day.** The SDK saves the link it held back on the device (the newest one wins). When
+the person updates and opens the app within 24 hours, `start()` hands that link to `onLink` once, like any link
+open, so the app opens right on the page they tapped. A link older than 24 hours is dropped; if the app is still too
+old, the link waits. Nothing is saved while Strait is switched off or waiting for consent, and `setEnabled(false)`
+deletes it (contract B30).
+
 ### Conversion events (revenue on the exact tap)
 
 ```ts
