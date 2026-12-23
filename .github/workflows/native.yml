@@ -43,7 +43,7 @@ jobs:
     # macos-15, not macos-26: GitHub's macos-26 arm64 pool is capacity-constrained and left 4 of our
     # iOS jobs on 21-22 Dec unstarted ("not acquired by Runner of type hosted", cancelled at 15 min).
     # macos-15 has the larger pool and still ships Xcode 26; the first step selects it.
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - name: Select the newest Xcode 26
