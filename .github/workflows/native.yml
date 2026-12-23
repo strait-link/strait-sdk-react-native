@@ -40,9 +40,17 @@ jobs:
         working-directory: examples/expo/android
         run: ./gradlew assembleRelease --no-daemon
   ios:
-    runs-on: macos-26
+    # macos-15, not macos-26: GitHub's macos-26 arm64 pool is capacity-constrained and left 4 of our
+    # iOS jobs on 21-22 Dec unstarted ("not acquired by Runner of type hosted", cancelled at 15 min).
+    # macos-15 has the larger pool and still ships Xcode 26; the first step selects it.
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
+      - name: Select the newest Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
