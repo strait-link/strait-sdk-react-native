@@ -42,7 +42,7 @@ import {
   type DeviceClass,
   type UpdateRequiredInfo,
 } from './core.js';
-import { doctorFindings, doctorHost, type DoctorReport } from './doctor.js';
+import { doctorFindings, doctorHost, type DoctorFinding, type DoctorReport } from './doctor.js';
 
 export { browserScreenWidth, portraitScreenWidth, splitUrl, parseHandoffUrl, deviceClassForSize, type DeviceClass } from './core.js';
 
@@ -101,9 +101,9 @@ export function pasteHandoffOn(reply: unknown): boolean {
 export interface ClipboardAccess {
   /**
    * Without any prompt: does the clipboard probably hold a web URL? On iOS use
-   * UIPasteboard detectPatterns(.probableWebURL) or hasURLs (expo-clipboard
-   * `hasUrlAsync`, @react-native-clipboard `hasURL`), which do not show the
-   * paste prompt.
+   * UIPasteboard detectPatterns(.probableWebURL) (@react-native-clipboard `hasWebURL`, see fromRNClipboard).
+   * Not hasURLs (expo-clipboard `hasUrlAsync`): it is false for a link copied as plain text, which is how
+   * the tap page copies the handoff link (SDK-25).
    */
   hasProbableWebUrl(): Promise<boolean>;
   /** Read the clipboard text. On iOS this shows the system "Allow Paste" prompt. */
@@ -460,6 +460,8 @@ export function createStrait(config: CreateStraitConfig): Strait {
    * until consent when `waitForConsent` (B31).
    */
   let enabled: boolean | undefined;
+  /** This run's Paste handoff choice from /v1/match (in memory only, never stored); doctor()'s S7.c check reads it. */
+  let pasteSeen = false;
   /** B29: the last link open reported (direct or deferred), in memory only; a screen note clears it. */
   let lastLinkOpen: { openId: string; at: number } | null = null;
   /** B27: in memory only, already hashed when it was an email or phone. */
@@ -816,6 +818,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
       const body = { publishableKey: config.publishableKey, platform: r.platform(), ...r.collectDevice(), ...tag, ...versions, ...install };
       const first = (await answered('/v1/match', body)).json;
       pasteHandoff = pasteHandoffOn(first);
+      if (pasteHandoff) pasteSeen = true;
       // B24 (engine ADR 0101): asked over IPv6 and nothing found, the engine names its IPv4-only URL;
       // ask once more there (same openId, same fields). Only a match there replaces the first answer.
       const v4 = record && first.matched !== true ? ipv4MatchUrl(first.ipv4Match) : null;
@@ -1075,7 +1078,7 @@ export function createStrait(config: CreateStraitConfig): Strait {
           return { status: res.status, body: await res.text() };
         }).catch(() => ({}));
       }
-      const report = doctorFindings({
+      const shared = doctorFindings({
         publishableKey: config.publishableKey,
         endpoint: config.endpoint,
         platform: platform === 'ios' ? 'ios' : 'android',
@@ -1083,6 +1086,11 @@ export function createStrait(config: CreateStraitConfig): Strait {
         certSha256: options.certSha256,
         file,
       });
+      // S7.c (outside the shared vectors: only the React Native and Flutter SDKs take a clipboard from the app).
+      // The choice is never stored (founder rule, 10 Oct): doctor knows it only after this launch's first-launch check,
+      // i.e. on a fresh install, which is when a developer runs it.
+      const paste = platform === 'ios' && pasteSeen ? pasteFinding(config.clipboard) : null;
+      const report = paste ? { ok: shared.ok, findings: [...shared.findings, paste] } : shared;
       if ((globalThis as { __DEV__?: boolean }).__DEV__ === true) {
         for (const f of report.findings) console.log(`[Strait doctor] ${f.severity} ${f.id}: ${f.title}${f.fix ? `. Fix: ${f.fix}` : ''}`);
       }
@@ -1191,7 +1199,55 @@ export function fromPlayInstallReferrer(mod: {
     });
 }
 
+/** Adapters that only see public.url items (fromExpoClipboard), for doctor()'s S7.c warning. */
+const BLIND = new WeakSet<ClipboardAccess>();
+
+/** S7.c: what doctor() says about the clipboard when the workspace turned Paste handoff on. */
+function pasteFinding(clip: ClipboardAccess | undefined): DoctorFinding | null {
+  if (!clip) {
+    return {
+      id: 'paste.no_adapter', severity: 'warn', title: 'Paste handoff is on, but this app passes no clipboard',
+      fix: "Add clipboard: fromRNClipboard(Clipboard) to createStrait (import Clipboard from '@react-native-clipboard/clipboard'). Without it, iPhone installs skip the paste step.",
+    };
+  }
+  if (BLIND.has(clip)) {
+    return {
+      id: 'paste.adapter_blind', severity: 'warn', title: "This clipboard can't see a link copied as text",
+      fix: "expo-clipboard's hasUrlAsync is false for the handoff link the tap page copies. Use fromRNClipboard(Clipboard) from '@react-native-clipboard/clipboard' (works in Expo development builds).",
+    };
+  }
+  return null;
+}
+
 /**
+ * Wrap `@react-native-clipboard/clipboard` for `clipboard` (contract B19; the one to use, SDK-25):
+ *   import Clipboard from '@react-native-clipboard/clipboard';
+ *   createStrait({ …, clipboard: fromRNClipboard(Clipboard) })
+ * `hasWebURL` is iOS's detectPatterns(.probableWebURL): it sees a link copied as plain text (what the tap page
+ * copies), with no paste prompt. Before iOS 14 it answers nothing, and `hasURL` (hasURLs) is the fallback.
+ */
+export function fromRNClipboard(mod: {
+  hasWebURL?(): Promise<boolean> | undefined;
+  hasURL?(): Promise<boolean> | undefined;
+  getString(): Promise<string>;
+  setString?(text: string): void;
+}): ClipboardAccess {
+  return {
+    hasProbableWebUrl: async () => {
+      const web = mod.hasWebURL ? await mod.hasWebURL() : undefined;
+      if (typeof web === 'boolean') return web;
+      return (mod.hasURL ? await mod.hasURL() : undefined) === true;
+    },
+    readText: async () => (await mod.getString()) || null,
+    ...(mod.setString ? { writeText: async (t: string) => void mod.setString!(t) } : {}),
+  };
+}
+
+/**
+ * @deprecated for Paste handoff: expo-clipboard's `hasUrlAsync` is iOS's hasURLs, which is false for a link
+ * copied as plain text, and the tap page copies the handoff link as text, so the paste step never finds it
+ * (measured on the iOS 26.5 simulator, 10 Dec 2026). Use fromRNClipboard. doctor() warns (paste.adapter_blind).
+ *
  * Wrap `expo-clipboard` for `clipboard` (contract B19):
  *   import * as Clipboard from 'expo-clipboard';
  *   createStrait({ …, clipboard: fromExpoClipboard(Clipboard) })
@@ -1202,11 +1258,13 @@ export function fromExpoClipboard(mod: {
   getStringAsync(): Promise<string>;
   setStringAsync?(text: string): Promise<unknown>;
 }): ClipboardAccess {
-  return {
+  const clip: ClipboardAccess = {
     hasProbableWebUrl: () => mod.hasUrlAsync(),
     readText: async () => (await mod.getStringAsync()) || null,
     ...(mod.setStringAsync ? { writeText: async (t: string) => void (await mod.setStringAsync!(t)) } : {}),
   };
+  BLIND.add(clip);
+  return clip;
 }
 
 function destination(url: string | undefined): Pick<LinkEvent, 'url' | 'path' | 'params'> {
