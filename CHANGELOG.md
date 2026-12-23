@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.9 (23 Dec 2026)
 
 - SDK-25: `fromRNClipboard(Clipboard)` for `@react-native-clipboard/clipboard`. Its `hasWebURL` is iOS's
   `detectPatterns(.probableWebURL)`, which sees the Paste handoff link the tap page copies as plain text, with no
